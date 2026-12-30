@@ -37,7 +37,7 @@ html, body {
   z-index: 30;
 }
 
-.fort-left { left: 12px; width: 218px; }
+.fort-left { left: 12px; width: 218px; bottom: 48px; }
 .fort-right { right: 12px; width: 288px; }
 
 .panel-head {
@@ -178,6 +178,12 @@ html, body {
   font-size: 9.5px;
   color: #cbd5e1;
   line-height: 1.25;
+}
+.dwarf-goal {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 8.6px;
+  color: #38bdf8;
+  opacity: 0.9;
 }
 
 .chat-row {

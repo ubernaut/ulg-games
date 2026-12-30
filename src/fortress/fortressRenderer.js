@@ -1,10 +1,11 @@
 // Native WebGPU 3D Cutaway Fortress Renderer (`src/fortress/fortressRenderer.js`).
 //
 // Zero Three.js! Renders:
-//   - Z-level sliced mountainside fortress using ULG2 Cook-Torrance GGX PBR + complex (n,k) Fresnel
-//   - Articulated 3D voxel-sculpture dwarves (boots, tunic, beard, helmet/pickaxe)
-//   - Designation wireframes (amber = Mine, cyan = Pillar, green = Chop) & loose item cubes
-//   - Live zero-readback GPU MLS-MPM cave-in boulders & molten metal + volumetric FVM steam/fire
+//   - 44x24x44 Z-level sliced mountainside fortress using ULG2 Cook-Torrance GGX PBR + soft shadows
+//   - Articulated 3D dwarves (swinging legs/arms, beard, helmet, held tool, carried block!)
+//   - Stairwell rungs, workshops, floodgates, designation wireframes & drag-box preview
+//   - Live zero-readback GPU MLS-MPM cave-in boulders & volumetric FVM steam/fire
+//   - Exact ray-plane Z-slice picking + ULG2 EM-spectrum visor
 
 import { GPU_BUFFER_USAGE } from '@ulg/src/runtime/unified/unifiedAbi.js';
 import {
@@ -16,9 +17,11 @@ import {
   mat4PerspectiveWebGpu
 } from '../shared/ulgPbrGpuRenderer.js';
 import {
+  DESIG_CHANNEL,
   DESIG_CHOP,
   DESIG_MINE,
   DESIG_PILLAR,
+  DESIG_STAIR,
   FW_X,
   FW_Y,
   FW_Z
@@ -78,6 +81,7 @@ export function createFortressRenderer(device, format, world, physics) {
   let transPart = null;
   let dynPart = null;
   let lineBuf = null;
+  let staticLines = [];
   let lastBuiltZ = -1;
 
   function makeGpuMesh(verts, indices, label) {
@@ -119,6 +123,8 @@ export function createFortressRenderer(device, format, world, physics) {
           if (des === DESIG_MINE) pushWireBox(lines, x, y, z, [1.0, 0.72, 0.14, 0.95]);
           else if (des === DESIG_PILLAR) pushWireBox(lines, x, y, z, [0.22, 0.85, 1.0, 0.95]);
           else if (des === DESIG_CHOP) pushWireBox(lines, x, y, z, [0.35, 0.92, 0.45, 0.95]);
+          else if (des === DESIG_STAIR) pushWireBox(lines, x, y, z, [0.85, 0.48, 1.0, 0.95]);
+          else if (des === DESIG_CHANNEL) pushWireBox(lines, x, y, z, [0.28, 0.65, 1.0, 0.95]);
           if (m === 0) continue;
 
           const tempK = world.getTemp(x, y, z);
@@ -154,26 +160,16 @@ export function createFortressRenderer(device, format, world, physics) {
       }
     }
 
+    // Highlight stairwell rungs in wireframe for instant visual clarity
+    for (let y = 6; y <= Math.min(13, maxY - 1); y += 1) {
+      if (world.isStair(18, y, 18)) pushWireBox(lines, 18, y, 18, [0.88, 0.56, 1.0, 0.85]);
+    }
+
     destroyPart(opaquePart);
     destroyPart(transPart);
     opaquePart = makeGpuMesh(oVerts, oIdx, 'fortress-op');
     transPart = makeGpuMesh(tVerts, tIdx, 'fortress-tr');
-
-    try { lineBuf?.destroy?.(); } catch {}
-    if (lines.length > 0) {
-      const lf = new Float32Array(lines);
-      lineBuf = {
-        buffer: device.createBuffer({
-          label: 'fortress-desig-lines',
-          size: Math.max(64, lf.byteLength),
-          usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST
-        }),
-        vertexCount: lf.length / 7
-      };
-      device.queue.writeBuffer(lineBuf.buffer, 0, lf);
-    } else {
-      lineBuf = null;
-    }
+    staticLines = lines;
 
     world.clearDirty();
     lastBuiltZ = activeZ;
@@ -181,21 +177,50 @@ export function createFortressRenderer(device, format, world, physics) {
 
   function buildDynamicMeshes(dwarves, activeZ) {
     const verts = [], idx = [];
-    const woodIdx = (world.ids.wood - 1);
-    const ironIdx = (world.ids.iron - 1);
+    const woodIdx = world.ids.wood - 1;
+    const ironIdx = world.ids.iron - 1;
+    const goldIdx = world.ids.au - 1;
+    const clayIdx = world.ids.clay - 1;
+
+    // Stairwell wooden ladder rungs inside shaft (18, y, 18)
+    for (let y = 6; y <= Math.min(13, activeZ); y += 1) {
+      if (world.isStair(18, y, 18)) {
+        pushBox(verts, idx, 18.5, y + 0.25, 18.18, 0.62, 0.08, 0.08, woodIdx, 293.15, 0.9);
+        pushBox(verts, idx, 18.5, y + 0.72, 18.18, 0.62, 0.08, 0.08, woodIdx, 293.15, 0.9);
+      }
+    }
 
     for (const d of dwarves) {
       if (d.pos[1] > activeZ + 1.5) continue;
       const matRow = world.bank.getMaterialInfo(d.matKey).index;
-      const bob = Math.abs(Math.sin(d.animPhase)) * 0.08;
+      const toolRow = world.bank.getMaterialInfo(d.toolKey || 'Fe').index;
+      const moving = d.path && d.path.length > 0;
+      const swing = moving ? Math.sin(d.animPhase) * 0.14 : Math.sin(d.animPhase * 0.35) * 0.02;
+      const bob = moving ? Math.abs(Math.sin(d.animPhase)) * 0.08 : 0;
       const x = d.pos[0], y = d.pos[1], z = d.pos[2];
-      // Boots, sturdy torso tunic, head, beard, helmet & tool
-      pushBox(verts, idx, x, y + 0.16, z, 0.34, 0.32, 0.28, woodIdx, 293.15, 0.9);
-      pushBox(verts, idx, x, y + 0.56 + bob, z, 0.44, 0.48, 0.34, matRow, 293.15, 1.0);
-      pushBox(verts, idx, x, y + 0.96 + bob, z, 0.32, 0.30, 0.30, (world.ids.clay - 1), 293.15, 1.0);
-      pushBox(verts, idx, x, y + 1.15 + bob, z, 0.36, 0.12, 0.34, ironIdx, 293.15, 1.0);
-      // Beard
-      pushBox(verts, idx, x + Math.sin(d.facing) * 0.16, y + 0.80 + bob, z + Math.cos(d.facing) * 0.16, 0.24, 0.24, 0.10, (world.ids.au - 1), 293.15, 0.95);
+      const fx = Math.sin(d.facing), fz = Math.cos(d.facing);
+      const rx = fz, rz = -fx;
+
+      // Swinging legs/boots
+      pushBox(verts, idx, x + rx * 0.11 + fx * swing, y + 0.15, z + rz * 0.11 + fz * swing, 0.16, 0.30, 0.18, woodIdx, 293.15, 0.9);
+      pushBox(verts, idx, x - rx * 0.11 - fx * swing, y + 0.15, z - rz * 0.11 - fz * swing, 0.16, 0.30, 0.18, woodIdx, 293.15, 0.9);
+      // Sturdy torso tunic
+      pushBox(verts, idx, x, y + 0.54 + bob, z, 0.44, 0.46, 0.32, matRow, 293.15, 1.0);
+      // Swinging arms
+      pushBox(verts, idx, x + rx * 0.28 - fx * swing, y + 0.56 + bob, z + rz * 0.28 - fz * swing, 0.14, 0.34, 0.14, matRow, 293.15, 0.95);
+      pushBox(verts, idx, x - rx * 0.28 + fx * swing, y + 0.56 + bob, z - rz * 0.28 + fz * swing, 0.14, 0.34, 0.14, matRow, 293.15, 0.95);
+      // Held tool (pickaxe / hammer / copper mug)
+      pushBox(verts, idx, x - rx * 0.32 + fx * (0.20 + swing), y + 0.64 + bob, z - rz * 0.32 + fz * (0.20 + swing), 0.08, 0.36, 0.08, woodIdx, 293.15, 0.95);
+      pushBox(verts, idx, x - rx * 0.32 + fx * (0.28 + swing), y + 0.80 + bob, z - rz * 0.32 + fz * (0.28 + swing), 0.24, 0.09, 0.09, toolRow, 293.15, 1.0);
+      // Head, helmet & beard
+      pushBox(verts, idx, x, y + 0.94 + bob, z, 0.32, 0.30, 0.30, clayIdx, 293.15, 1.0);
+      pushBox(verts, idx, x, y + 1.13 + bob, z, 0.36, 0.12, 0.34, ironIdx, 293.15, 1.0);
+      pushBox(verts, idx, x + fx * 0.17, y + 0.78 + bob, z + fz * 0.17, 0.24, 0.24, 0.10, goldIdx, 293.15, 0.95);
+      // Carried block visible above arms when hauling!
+      if (d.carrying) {
+        const carryRow = world.bank.getMaterialInfo(d.carrying).index;
+        pushBox(verts, idx, x + fx * 0.34, y + 0.68 + bob, z + fz * 0.34, 0.28, 0.28, 0.28, carryRow, 293.15, 1.0);
+      }
     }
 
     for (const item of world.looseItems) {
@@ -208,17 +233,80 @@ export function createFortressRenderer(device, format, world, physics) {
     dynPart = makeGpuMesh(verts, idx, 'fortress-dyn');
   }
 
-  function render({ colorView, width, height, cameraEye, cameraTarget, activeZ, dwarves, timeS, heatmapMode = 0 }) {
+  function pickVoxelOnSlice(ndcX, ndcY, sliceY, invViewProj, cameraEye) {
+    const pFar = [
+      invViewProj[0] * ndcX + invViewProj[4] * ndcY + invViewProj[8] + invViewProj[12],
+      invViewProj[1] * ndcX + invViewProj[5] * ndcY + invViewProj[9] + invViewProj[13],
+      invViewProj[2] * ndcX + invViewProj[6] * ndcY + invViewProj[10] + invViewProj[14],
+      invViewProj[3] * ndcX + invViewProj[7] * ndcY + invViewProj[11] + invViewProj[15]
+    ];
+    const invW = 1 / Math.max(1e-5, pFar[3]);
+    const dx = pFar[0] * invW - cameraEye[0];
+    const dy = pFar[1] * invW - cameraEye[1];
+    const dz = pFar[2] * invW - cameraEye[2];
+    if (Math.abs(dy) < 1e-5) return null;
+    const t = (sliceY + 0.5 - cameraEye[1]) / dy;
+    if (t <= 0) return null;
+    const wx = Math.floor(cameraEye[0] + dx * t);
+    const wz = Math.floor(cameraEye[2] + dz * t);
+    if (wx < 0 || wx >= FW_X || wz < 0 || wz >= FW_Z) return null;
+    return [wx, sliceY, wz];
+  }
+
+  let lastInvVP = null;
+  let lastEye = [22, 24, 42];
+
+  function render({
+    colorView,
+    width,
+    height,
+    cameraEye,
+    cameraTarget,
+    activeZ,
+    dwarves,
+    timeS,
+    heatmapMode = 0,
+    dragBox = null
+  }) {
     if (world.dirty || lastBuiltZ !== activeZ) {
       rebuildWorldSlice(activeZ);
     }
     buildDynamicMeshes(dwarves, activeZ);
 
+    const frameLines = dragBox ? staticLines.slice() : staticLines;
+    if (dragBox) {
+      const ax = Math.min(dragBox.x0, dragBox.x1), bx = Math.max(dragBox.x0, dragBox.x1);
+      const az = Math.min(dragBox.z0, dragBox.z1), bz = Math.max(dragBox.z0, dragBox.z1);
+      for (let z = az; z <= bz; z += 1) {
+        for (let x = ax; x <= bx; x += 1) {
+          pushWireBox(frameLines, x, dragBox.y, z, [0.3, 1.0, 0.85, 0.9]);
+        }
+      }
+    }
+
+    try { lineBuf?.buffer?.destroy?.(); } catch {}
+    if (frameLines.length > 0) {
+      const lf = new Float32Array(frameLines);
+      lineBuf = {
+        buffer: device.createBuffer({
+          label: 'fortress-lines',
+          size: Math.max(64, lf.byteLength),
+          usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST
+        }),
+        vertexCount: lf.length / 7
+      };
+      device.queue.writeBuffer(lineBuf.buffer, 0, lf);
+    } else {
+      lineBuf = null;
+    }
+
     const aspect = width / Math.max(1, height);
     const view = mat4LookAt(cameraEye, cameraTarget, [0, 1, 0]);
-    const proj = mat4PerspectiveWebGpu((50 * Math.PI) / 180, aspect, 0.25, 180.0);
+    const proj = mat4PerspectiveWebGpu((50 * Math.PI) / 180, aspect, 0.25, 210.0);
     const viewProj = mat4Mul(proj, view);
     const invViewProj = mat4Invert(viewProj);
+    lastInvVP = invViewProj;
+    lastEye = cameraEye;
 
     const opaqueMeshes = [];
     if (opaquePart) opaqueMeshes.push(opaquePart);
@@ -235,7 +323,9 @@ export function createFortressRenderer(device, format, world, physics) {
       heatmapMode,
       cutawayMaxY: activeZ + 2,
       sunDir: [0.55, 0.78, 0.48],
-      fogDensity: 0.006,
+      shadowCenter: [FW_X * 0.5, 10.0, FW_Z * 0.5],
+      shadowExtent: 34.0,
+      fogDensity: 0.0055,
       volIntensity: 1.4,
       skyZenith: [0.09, 0.16, 0.36],
       skyHorizon: [0.38, 0.46, 0.62],
@@ -256,5 +346,11 @@ export function createFortressRenderer(device, format, world, physics) {
     pbr.dispose();
   }
 
-  return { render, dispose };
+  return {
+    render,
+    pickVoxelOnSlice: (ndcX, ndcY, sliceY) => (lastInvVP ? pickVoxelOnSlice(ndcX, ndcY, sliceY, lastInvVP, lastEye) : null),
+    setEmSensorPreset: (presetKey) => pbr.setEmSensorPreset(presetKey),
+    getEmSensorState: () => pbr.getEmSensorState(),
+    dispose
+  };
 }

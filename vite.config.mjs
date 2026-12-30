@@ -19,6 +19,7 @@ const peercomputePkgRoot = join(peercomputeRoot, 'peercompute/src/peercompute');
 const marchingCubesRoot = '/home/cos/projects/webgpu-marching-cubes';
 const quakeAssetsFallbackRoot = '/home/cos/projects/three-quake-tui';
 const localModelPath = '/home/cos/.cache/peercompute-lora-native-20261111/Qwen2.5-0.5B.Q4_K_M.gguf';
+const localGemmaPath = '/home/cos/.cache/peercompute-gemma4-native-20261111/gemma-4-12B-it-uncensored-Q4_K_M.gguf';
 const wllamaAssetsRoot = join(peercomputeRoot, 'node_modules/@wllama/wllama');
 
 const MIME_MAP = {
@@ -112,6 +113,13 @@ function ulgGamesAssetsPlugin() {
       return;
     }
 
+    if (rawUrl === '/local-models/gemma-4-12B-it-uncensored-Q4_K_M.gguf') {
+      if (sendFileWithRange(req, res, localGemmaPath, 'application/octet-stream')) return;
+      res.statusCode = 404;
+      res.end('Local Gemma GGUF model not found');
+      return;
+    }
+
     if (rawUrl.startsWith('/quake-assets/')) {
       const rel = decodeURIComponent(rawUrl.slice('/quake-assets/'.length));
       const primary = safeSubpath(join(repoRoot, 'public/quake-assets'), rel);
@@ -176,7 +184,8 @@ export default defineConfig({
         peercomputeRoot,
         marchingCubesRoot,
         quakeAssetsFallbackRoot,
-        '/home/cos/.cache/peercompute-lora-native-20261111'
+        '/home/cos/.cache/peercompute-lora-native-20261111',
+        '/home/cos/.cache/peercompute-gemma4-native-20261111'
       ]
     }
   },

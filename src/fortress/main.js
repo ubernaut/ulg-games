@@ -1,17 +1,19 @@
 // ULG-Fortress Entry Point (`src/fortress/main.js`)
 //
-// 3D Cutaway Dwarf Fortress clone powered by:
-//   - ULG2 WebGPU physics (cave-ins, aquifer/magma fluids, forge smelting past real T_melt)
-//   - PeerCompute local model agent AI (`Qwen2.5-0.5B Q4_K_M` via Wllama + catalog models)
+// 44x24x44 3D Cutaway Dwarf Fortress clone powered by:
+//   - ULG2 WebGPU physics (cave-ins, aquifer/magma floodgates, smelting, workshops)
+//   - Full PeerCompute Agent OS (AgentRecordStore, WorldMemoryStore, WorldGoalStore,
+//     WorldStandingGoalStore, WorldKnowledgeStore, ResidentProfile + local GGUF LLM)
 
 import { initUlgWebGpu } from '../shared/ulgGpuContext.js';
+import { mountTouchControls } from '../shared/touchControls.js';
 import {
   DESIG_CHOP,
   DESIG_MINE,
+  DESIG_NONE,
   DESIG_PILLAR,
-  FW_X,
+  DESIG_STAIR,
   FW_Y,
-  FW_Z,
   createFortressWorld
 } from './fortressWorld.js';
 import { createFortressPhysics } from './ulgFortressPhysics.js';
@@ -21,6 +23,8 @@ import {
 } from './peercomputeDwarfBrain.js';
 import { createFortressDwarves } from './fortressDwarves.js';
 import { createFortressRenderer } from './fortressRenderer.js';
+
+const VISOR_ORDER = ['vis', 'ir', 'uv', 'xray', 'radio'];
 
 async function main() {
   const canvas = document.getElementById('fortress-canvas');
@@ -34,13 +38,15 @@ async function main() {
   const selNameEl = document.getElementById('selected-dwarf-name');
   const overseerInput = document.getElementById('overseer-input');
   const chronicleEl = document.getElementById('chronicle');
+  const btnFloodgate = document.getElementById('btn-floodgate');
+  const btnVisor = document.getElementById('btn-visor');
 
   const chronicleLines = [];
   const pushLog = (msg) => {
     chronicleLines.push(msg);
-    if (chronicleLines.length > 40) chronicleLines.shift();
+    if (chronicleLines.length > 48) chronicleLines.shift();
     if (chronicleEl) {
-      chronicleEl.innerHTML = chronicleLines.map((l) => `<div class="chron-line">${l.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]))}</div>`).join('');
+      chronicleEl.innerHTML = chronicleLines.map((l) => `<div class="chron-line">${String(l).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]))}</div>`).join('');
       chronicleEl.scrollTop = chronicleEl.scrollHeight;
     }
   };
@@ -49,9 +55,10 @@ async function main() {
     ready: false,
     webgpuReady: false,
     uncapturedErrors: [],
-    activeZ: 13,
+    activeZ: 14,
     tool: 'mine',
     heatmapMode: 0,
+    visorIdx: 0,
     speed: 1,
     selectedDwarf: 0,
     brainStats: null,
@@ -61,13 +68,16 @@ async function main() {
     frames: 0,
     setActiveZ: null,
     sendOverseerOrder: null,
+    triggerDwarfConversation: null,
     triggerCaveIn: null,
     triggerForgeSmelt: null,
-    triggerSteamBreach: null
+    triggerSteamBreach: null,
+    toggleFloodgate: null,
+    setVisorPreset: null,
+    designateBox: null
   };
   window.__ULG_FORTRESS__ = state;
 
-  // Populate model selector
   for (const opt of LOCAL_MODEL_OPTIONS) {
     const el = document.createElement('option');
     el.value = opt.id;
@@ -103,28 +113,69 @@ async function main() {
       },
       onDecision() {
         renderRoster();
+      },
+      onConversation() {
+        renderRoster();
       }
     });
 
     const colony = createFortressDwarves(world, fortPhys, brain, { onLog: pushLog });
     state.dwarves = colony.dwarves;
 
-    // Orbit camera state centered on starter hall & mountainside cutaway
     const cam = {
-      target: [16.5, 9.2, 16.5],
-      yaw: 0.58,
-      pitch: 0.62,
-      dist: 30.0
+      target: [22.0, 10.2, 21.0],
+      yaw: 0.56,
+      pitch: 0.64,
+      dist: 36.0
     };
     const keys = new Set();
     let dragging = false;
     let lastX = 0, lastY = 0;
+    let dragBox = null;
+
+    const toolToCode = (t) => {
+      if (t === 'mine') return DESIG_MINE;
+      if (t === 'pillar') return DESIG_PILLAR;
+      if (t === 'stair') return DESIG_STAIR;
+      if (t === 'chop') return DESIG_CHOP;
+      return DESIG_NONE;
+    };
+
+    const ndcFromEvent = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      return [
+        ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+        1 - ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2
+      ];
+    };
 
     canvas.addEventListener('mousedown', (e) => {
+      if (e.shiftKey) {
+        const [nx, ny] = ndcFromEvent(e);
+        const cell = renderer.pickVoxelOnSlice(nx, ny, Math.min(state.activeZ, 10));
+        if (cell) {
+          dragBox = { x0: cell[0], z0: cell[2], x1: cell[0], z1: cell[2], y: cell[1] };
+        }
+        return;
+      }
       dragging = true; lastX = e.clientX; lastY = e.clientY;
     });
-    window.addEventListener('mouseup', () => { dragging = false; });
+    window.addEventListener('mouseup', () => {
+      if (dragBox) {
+        const code = toolToCode(state.tool);
+        const n = world.designateBox(dragBox.x0, dragBox.z0, dragBox.x1, dragBox.z1, dragBox.y, code);
+        pushLog(`[DESIG] Marked ${n} cells ${state.tool.toUpperCase()} on Z=${dragBox.y}.`);
+        dragBox = null;
+      }
+      dragging = false;
+    });
     window.addEventListener('mousemove', (e) => {
+      if (dragBox) {
+        const [nx, ny] = ndcFromEvent(e);
+        const cell = renderer.pickVoxelOnSlice(nx, ny, dragBox.y);
+        if (cell) { dragBox.x1 = cell[0]; dragBox.z1 = cell[2]; }
+        return;
+      }
       if (!dragging) return;
       cam.yaw -= (e.clientX - lastX) * 0.006;
       cam.pitch = Math.max(0.22, Math.min(1.42, cam.pitch + (e.clientY - lastY) * 0.006));
@@ -132,7 +183,7 @@ async function main() {
     });
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
-      cam.dist = Math.max(10, Math.min(58, cam.dist + e.deltaY * 0.03));
+      cam.dist = Math.max(10, Math.min(68, cam.dist + e.deltaY * 0.035));
     }, { passive: false });
 
     const setActiveZ = (z) => {
@@ -156,7 +207,7 @@ async function main() {
     });
 
     const triggerCaveIn = () => {
-      const count = fortPhys.triggerCaveInAt(16, 16);
+      const count = fortPhys.triggerCaveInAt(21, 20);
       colony.alertHazard(`Cave-in collapsed ${count} ceiling blocks in the great hall!`);
       return count;
     };
@@ -170,14 +221,41 @@ async function main() {
       colony.alertHazard('Steam eruption from magma-water quench at smelter hearth!');
       return fortPhys.getStats();
     };
+    const toggleFloodgate = () => {
+      const open = fortPhys.toggleFloodgate();
+      btnFloodgate.textContent = `Floodgate: ${open ? 'Open' : 'Shut'}`;
+      pushLog(`[GATE] Floodgates & aquifer sluice ${open ? 'OPENED' : 'SEALED'}.`);
+      return open;
+    };
+    const triggerDwarfConversation = (a = 0, b = 1, topic = 'roof stress and iron smelting') => {
+      return colony.triggerDwarfConversation(a, b, topic, false);
+    };
+    const setVisorPreset = (presetKey) => {
+      const k = String(presetKey || 'vis').toLowerCase();
+      const idx = VISOR_ORDER.indexOf(k);
+      state.visorIdx = idx >= 0 ? idx : 0;
+      renderer.setEmSensorPreset(VISOR_ORDER[state.visorIdx]);
+      btnVisor.textContent = `Visor: ${VISOR_ORDER[state.visorIdx].toUpperCase()}`;
+      return VISOR_ORDER[state.visorIdx];
+    };
+    const cycleVisor = () => setVisorPreset(VISOR_ORDER[(state.visorIdx + 1) % VISOR_ORDER.length]);
 
     state.triggerCaveIn = triggerCaveIn;
     state.triggerForgeSmelt = triggerForgeSmelt;
     state.triggerSteamBreach = triggerSteamBreach;
+    state.toggleFloodgate = toggleFloodgate;
+    state.triggerDwarfConversation = triggerDwarfConversation;
+    state.setVisorPreset = setVisorPreset;
+    state.designateBox = (x0, z0, x1, z1, y, toolName) => world.designateBox(x0, z0, x1, z1, y, toolToCode(toolName));
 
     document.getElementById('btn-cavein').addEventListener('click', triggerCaveIn);
     document.getElementById('btn-smelt').addEventListener('click', triggerForgeSmelt);
     document.getElementById('btn-steam').addEventListener('click', triggerSteamBreach);
+    btnFloodgate.addEventListener('click', toggleFloodgate);
+    document.getElementById('btn-chat').addEventListener('click', () => {
+      void triggerDwarfConversation(state.selectedDwarf, (state.selectedDwarf + 1) % colony.dwarves.length, 'roof stress and forge heat');
+    });
+    btnVisor.addEventListener('click', cycleVisor);
 
     document.getElementById('btn-heatmap').addEventListener('click', (e) => {
       state.heatmapMode = (state.heatmapMode + 1) % 3;
@@ -189,24 +267,18 @@ async function main() {
       e.target.textContent = state.speed === 0 ? 'Speed: Pause' : `Speed: ${state.speed}x`;
     });
 
-    // Click to designate directly on active floor slice (Shift+Click)
-    canvas.addEventListener('click', (e) => {
-      if (!e.shiftKey) return;
-      const x = Math.max(2, Math.min(FW_X - 3, Math.round(cam.target[0] + (Math.random() - 0.5) * 4)));
-      const z = Math.max(2, Math.min(FW_Z - 3, Math.round(cam.target[2] + (Math.random() - 0.5) * 4)));
-      const dCode = state.tool === 'mine' ? DESIG_MINE : (state.tool === 'pillar' ? DESIG_PILLAR : DESIG_CHOP);
-      world.setDesig(x, Math.min(state.activeZ, 9), z, dCode);
-      pushLog(`[DESIG] Marked ${state.tool.toUpperCase()} at (${x},9,${z}).`);
-    });
-
     const renderRoster = () => {
       rosterEl.innerHTML = '';
       colony.dwarves.forEach((d, idx) => {
         const card = document.createElement('div');
         card.className = `dwarf-card${idx === state.selectedDwarf ? ' selected' : ''}`;
+        const goalBadge = d.activeGoalPlan?.activeMilestone?.milestone?.label
+          ? `<div class="dwarf-goal">Goal: ${d.activeGoalPlan.activeMilestone.milestone.label}</div>`
+          : '';
         card.innerHTML =
           `<div class="dwarf-top"><span>${d.name}</span><span>${d.role}</span></div>` +
           `<div class="dwarf-act">${d.currentAction} · ${d.statusText}</div>` +
+          goalBadge +
           `<div class="dwarf-thought">${d.speech ? `"${d.speech}"` : d.thought}</div>`;
         card.addEventListener('click', () => {
           state.selectedDwarf = idx;
@@ -220,7 +292,7 @@ async function main() {
 
     const sendOverseerOrder = async (dwarfIdx, msg) => {
       const d = colony.dwarves[dwarfIdx] || colony.dwarves[0];
-      pushLog(`[Overseer → ${d.name}] ${msg}`);
+      pushLog(`[Overseer -> ${d.name}] ${msg}`);
       const res = await colony.requestBrainDecision(d, { overseerMessage: msg, urgent: true });
       renderRoster();
       return res;
@@ -245,12 +317,23 @@ async function main() {
       keys.add(e.code);
       if (e.key === ',' || e.key === '<') setActiveZ(state.activeZ - 1);
       if (e.key === '.' || e.key === '>') setActiveZ(state.activeZ + 1);
+      if (e.code === 'KeyV') cycleVisor();
     });
     window.addEventListener('keyup', (e) => keys.delete(e.code));
 
+    mountTouchControls({
+      mode: 'orbit',
+      actions: [
+        { label: 'Z -', onPress: () => setActiveZ(state.activeZ - 1) },
+        { label: 'Z +', onPress: () => setActiveZ(state.activeZ + 1) },
+        { label: 'Cave-In', onPress: triggerCaveIn },
+        { label: 'Chat', onPress: () => { void triggerDwarfConversation(0, 1, 'fortress status'); } },
+        { label: 'Visor', onPress: cycleVisor }
+      ]
+    });
+
     state.ready = true;
-    pushLog('[ULG2] Mountainside fortress ready — loading PeerCompute local GGUF...');
-    // Kick off real local PeerCompute GGUF model load asynchronously (non-blocking 60fps UI!)
+    pushLog('[ULG2] 44x24x44 fortress ready — booting PeerCompute Agent OS...');
     void brain.loadLocalModel(LOCAL_MODEL_OPTIONS[0].id, colony.dwarves);
 
     let lastT = performance.now() / 1000;
@@ -261,7 +344,7 @@ async function main() {
       const dt = Math.min(0.05, Math.max(0.001, now - lastT));
       lastT = now;
 
-      const panSpeed = 12 * dt;
+      const panSpeed = 14 * dt;
       if (keys.has('KeyW')) cam.target[2] -= panSpeed;
       if (keys.has('KeyS')) cam.target[2] += panSpeed;
       if (keys.has('KeyA')) cam.target[0] -= panSpeed;
@@ -287,7 +370,8 @@ async function main() {
         activeZ: state.activeZ,
         dwarves: colony.dwarves,
         timeS: now,
-        heatmapMode: state.heatmapMode
+        heatmapMode: state.heatmapMode,
+        dragBox
       });
 
       state.frames += 1;
@@ -306,18 +390,18 @@ async function main() {
         state.uncapturedErrors = gpu.uncapturedErrors;
 
         const mpmAct = pStats.telemetry?.mpm?.activeCount || pStats.telemetry?.activeEstimate || 0;
-        const fvmT = pStats.telemetry?.fvm?.peakTempK || pStats.telemetry?.fvm?.maxTempK || 293;
+        const fvmT = Math.max(pStats.telemetry?.fvm?.peakTempK || 293, pStats.telemetry?.fvm?.maxTempK || 293);
         fortPhysEl.textContent =
           `MPM: ${mpmAct} pts · Cave-ins: ${pStats.caveIns}\n` +
-          `Ingots: ${pStats.smeltedIngots} · Steam: ${pStats.steamEruptions}\n` +
-          `FVM Peak T: ${fvmT.toFixed(0)} K\n` +
-          `FPS: ${state.fps} · GPU: LIVE`;
+          `Ingots: ${pStats.smeltedIngots} · Craft: ${pStats.craftedGoods} · Ale: ${pStats.brewedAle}\n` +
+          `Steam: ${pStats.steamEruptions} · Flow: ${pStats.fluidFlowEvents}\n` +
+          `FVM Peak: ${fvmT.toFixed(0)} K · FPS: ${state.fps}`;
 
         aiStatsEl.textContent =
           `Model: ${bStats.modelId}\n` +
-          `State: ${bStats.status} (${Math.round(bStats.loadProgress * 100)}%)\n` +
-          `Decisions: ${bStats.llmDecisionsCount} · Tokens: ${bStats.tokensGenerated}\n` +
-          `Speed: ${bStats.lastTokensPerSec} tok/s · Last: ${bStats.lastLatencyMs}ms`;
+          `State: ${bStats.status} (${Math.round(bStats.loadProgress * 100)}%) · OS: ${bStats.storesReady ? 'LIVE' : 'MEM'}\n` +
+          `Dec: ${bStats.llmDecisionsCount} · Tok: ${bStats.tokensGenerated} · ${bStats.lastTokensPerSec} t/s\n` +
+          `Mem: ${bStats.memoryEpisodesCount} · Goals: ${bStats.goalPlansCount} · Chats: ${bStats.conversationsCount}`;
       }
 
       requestAnimationFrame(frame);

@@ -1,4 +1,4 @@
-// 7 Autonomous Dwarves with ULG2 Perception & PeerCompute Local LLM Cognition
+// 7 Autonomous Dwarves with ULG2 Perception, Hauling & Full PeerCompute Agent OS
 // (`src/fortress/fortressDwarves.js`).
 
 import {
@@ -8,13 +8,13 @@ import {
 } from './fortressWorld.js';
 
 const ROSTER_SEEDS = [
-  { id: 'dwarf-urist',  name: 'Urist Stonebreaker', role: 'Miner',      traits: 'brave, obsessive about iron veins, wary of cave-ins', matKey: 'Fe',       pos: [15.5, 9, 15.5] },
-  { id: 'dwarf-doren',  name: 'Doren Copperbeard',  role: 'Mason',      traits: 'methodical, builds pillars under stressed roofs',      matKey: 'Cu',       pos: [17.5, 9, 15.5] },
-  { id: 'dwarf-mebz',   name: 'Mebzuth Magmasmith', role: 'Smelter',    traits: 'fiery, loves glowing molten metal and alumina forges', matKey: 'Au',       pos: [16.5, 9, 14.5] },
-  { id: 'dwarf-kogan',  name: 'Kogan Deepdelver',   role: 'Miner',      traits: 'curious, eager to excavate gold and coal seams',       matKey: 'KAlSi3O8', pos: [19.5, 9, 16.5] },
-  { id: 'dwarf-rith',   name: 'Rith Timberhewer',   role: 'Woodcutter', traits: 'hardy, loves hauling timber fuel from the valley',     matKey: 'C10H14O5', pos: [15.5, 9, 20.5] },
-  { id: 'dwarf-zulban', name: 'Zulban Brewheart',   role: 'Hauler',     traits: 'cheerful, keeps stockpiles tidy and watches thirst',   matKey: 'Al2FeSi4O13', pos: [14.5, 9, 19.5] },
-  { id: 'dwarf-atis',   name: 'Atis Gemseeker',     role: 'Scout',      traits: 'cautious, senses heat spikes and underground aquifers', matKey: 'SiO2',    pos: [18.5, 9, 18.5] }
+  { id: 'dwarf-urist',  name: 'Urist Stonebreaker', role: 'Miner',      traits: 'brave, obsessive about iron veins, wary of cave-ins', matKey: 'Fe',          hexColor: '#94a3b8', toolKey: 'Fe',       pos: [20.5, 10, 19.5] },
+  { id: 'dwarf-doren',  name: 'Doren Copperbeard',  role: 'Mason',      traits: 'methodical, builds pillars under stressed roofs',      matKey: 'Cu',          hexColor: '#d97706', toolKey: 'Fe',       pos: [22.5, 10, 19.5] },
+  { id: 'dwarf-mebz',   name: 'Mebzuth Magmasmith', role: 'Smelter',    traits: 'fiery, loves glowing molten metal and alumina forges', matKey: 'Au',          hexColor: '#eab308', toolKey: 'Ti',       pos: [21.5, 10, 17.5] },
+  { id: 'dwarf-kogan',  name: 'Kogan Deepdelver',   role: 'Miner',      traits: 'curious, eager to excavate gold and titanium seams',   matKey: 'KAlSi3O8',    hexColor: '#64748b', toolKey: 'Fe',       pos: [24.5, 10, 20.5] },
+  { id: 'dwarf-rith',   name: 'Rith Timberhewer',   role: 'Woodcutter', traits: 'hardy, loves crafting & hauling valley timber fuel',   matKey: 'C10H14O5',    hexColor: '#92400e', toolKey: 'Cu',       pos: [19.5, 10, 23.5] },
+  { id: 'dwarf-zulban', name: 'Zulban Brewheart',   role: 'Brewer',     traits: 'cheerful, brews copper-still ale and keeps stockpiles', matKey: 'Al2FeSi4O13', hexColor: '#b45309', toolKey: 'Cu',       pos: [24.5, 10, 23.5] },
+  { id: 'dwarf-atis',   name: 'Atis Gemseeker',     role: 'Scout',      traits: 'cautious, monitors floodgates, heat & aquifers',       matKey: 'SiO2',        hexColor: '#38bdf8', toolKey: 'Ti',       pos: [18.5, 10, 20.5] }
 ];
 
 export function createFortressDwarves(world, fortressPhysics, brain, { onLog = null } = {}) {
@@ -28,18 +28,19 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
     thought: 'Waiting to consult PeerCompute mind...',
     speech: '',
     carrying: null,
+    activeGoalPlan: null,
+    memoriesCount: 0,
     energy: 82 + Math.random() * 16,
     thirst: 76 + Math.random() * 20,
     mood: 80 + Math.random() * 15,
     workTimer: 0,
-    thinkCooldown: 1.5 + Math.random() * 4.0,
     animPhase: Math.random() * Math.PI * 2,
-    pendingOverseerOrder: null,
     lastLlmDecisionAt: 0
   }));
 
   let nextRoundRobin = 0;
   let globalThinkTimer = 0.8;
+  let banterTimer = 18.0;
 
   function buildPerception(d) {
     const px = Math.floor(d.pos[0]), py = Math.floor(d.pos[1]), pz = Math.floor(d.pos[2]);
@@ -72,6 +73,7 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
       mineCount: world.findDesignations(DESIG_MINE, 8).length,
       pillarCount: world.findDesignations(DESIG_PILLAR, 8).length,
       chopCount: world.findDesignations(DESIG_CHOP, 8).length,
+      stairCount: world.findDesignations(5, 8).length,
       nearestOre: world.findNearestOre(d.pos),
       looseItemsCount: world.looseItems.length,
       smelterReady: world.getTemp(...world.smelterPos) > 600,
@@ -80,51 +82,99 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
     };
   }
 
-  function assignGoalForAction(d, action) {
+  function milestonesForAction(action, targetPos) {
+    const dest = targetPos || [21, 10, 20];
+    return [
+      { label: `Move for ${action}`, type: 'move-to', position: [Number(dest[0]) || 21, Number(dest[1]) || 10, Number(dest[2]) || 20] },
+      { label: 'Complete task', type: 'stop' }
+    ];
+  }
+
+  function assignGoalForAction(d, action, { persistPlan = false, objective = null } = {}) {
     d.currentAction = action;
+    let target = null;
     if (action === 'MINE') {
       const mines = world.findDesignations(DESIG_MINE, 6);
-      const target = mines[0] || [22, 9, 15];
-      d.path = world.findPath(d.pos, [target[0] - 1, 9, target[2]]);
+      target = mines[0] || [30, 10, 18];
+      d.path = world.findPath(d.pos, [target[0] - 1, target[1], target[2]]);
       d.targetCell = target;
       d.statusText = `Mining at (${target[0]},${target[1]},${target[2]})`;
     } else if (action === 'BUILD_PILLAR') {
       const pillars = world.findDesignations(DESIG_PILLAR, 6);
-      const target = pillars[0] || [16, 9, 16];
-      d.path = world.findPath(d.pos, [target[0] - 1, 9, target[2]]);
+      target = pillars[0] || [21, 10, 20];
+      d.path = world.findPath(d.pos, [target[0] - 1, target[1], target[2]]);
       d.targetCell = target;
-      d.statusText = `Building support pillar at (${target[0]},${target[2]})`;
+      d.statusText = `Bracing pillar at (${target[0]},${target[2]})`;
     } else if (action === 'SMELT') {
-      d.path = world.findPath(d.pos, [world.smelterPos[0], 9, world.smelterPos[2] + 1]);
-      d.targetCell = [...world.smelterPos];
-      d.statusText = 'Stoking smelter forge';
+      target = [...world.smelterPos];
+      d.path = world.findPath(d.pos, [target[0], target[1], target[2] + 1]);
+      d.targetCell = target;
+      d.statusText = 'Stoking alumina smelter';
+    } else if (action === 'CRAFT') {
+      target = d.role === 'Mason' ? world.masonPos : (d.role === 'Woodcutter' ? world.carpenterPos : world.forgePos);
+      d.path = world.findPath(d.pos, [target[0], target[1], target[2] + 1]);
+      d.targetCell = [...target];
+      d.statusText = `Crafting at workshop`;
+    } else if (action === 'BREW') {
+      target = [...world.breweryPos];
+      d.path = world.findPath(d.pos, [target[0] - 1, target[1], target[2]]);
+      d.targetCell = target;
+      d.statusText = 'Brewing ale at copper still';
+    } else if (action === 'PULL_LEVER') {
+      target = [...world.leverPos];
+      d.path = world.findPath(d.pos, target);
+      d.targetCell = target;
+      d.statusText = 'Heading to floodgate lever';
     } else if (action === 'HAUL') {
       const item = world.looseItems[0];
-      if (item) {
-        d.path = world.findPath(d.pos, [item.x, item.y, item.z]);
-        d.statusText = `Hauling ${item.matKey}`;
+      if (item && !d.carrying) {
+        target = [item.x, item.y, item.z];
+        d.path = world.findPath(d.pos, target);
+        d.targetItem = item;
+        d.statusText = `Fetching ${item.matKey}`;
       } else {
-        d.path = world.findPath(d.pos, world.stockpilePos);
-        d.statusText = 'Checking stockpile';
+        target = d.carrying === 'Fe2O3' ? world.smelterPos : world.stockpilePos;
+        d.path = world.findPath(d.pos, target);
+        d.statusText = d.carrying ? `Hauling ${d.carrying}` : 'Checking stockpile';
       }
     } else if (action === 'CHOP') {
       const chops = world.findDesignations(DESIG_CHOP, 4);
-      const target = chops[0] || [11, 8, 29];
-      d.path = world.findPath(d.pos, [target[0], 8, target[2] - 1]);
+      target = chops[0] || [14, 7, 41];
+      d.path = world.findPath(d.pos, [target[0], target[1], target[2] - 1]);
       d.targetCell = target;
       d.statusText = `Chopping timber at (${target[0]},${target[2]})`;
     } else if (action === 'DRINK' || action === 'REST') {
-      d.path = world.findPath(d.pos, world.tavernPos);
+      target = [...world.tavernPos];
+      d.path = world.findPath(d.pos, target);
       d.statusText = action === 'DRINK' ? 'Drinking at tavern' : 'Resting in hall';
     } else if (action === 'FLEE') {
-      d.path = world.findPath(d.pos, [16, 9, 21]);
+      target = [21, 10, 26];
+      d.path = world.findPath(d.pos, target);
       d.statusText = 'Fleeing hazard!';
+    } else if (action === 'TALK') {
+      target = [...dwarves[0].pos];
+      d.path = world.findPath(d.pos, target);
+      d.statusText = 'Talking in great hall';
     } else {
-      const rx = 12 + Math.floor(Math.random() * 8);
-      const rz = 13 + Math.floor(Math.random() * 8);
-      d.path = world.findPath(d.pos, [rx, 9, rz]);
+      const rx = 17 + Math.floor(Math.random() * 9);
+      const rz = 16 + Math.floor(Math.random() * 9);
+      target = [rx, 10, rz];
+      d.path = world.findPath(d.pos, target);
       d.statusText = 'Exploring hall';
     }
+
+    if (persistPlan && brain.assignGoalPlan) {
+      return brain.assignGoalPlan(
+        d,
+        objective || `${action} in ULG-Fortress`,
+        milestonesForAction(action, target),
+        'overseer'
+      ).catch((err) => {
+        console.warn('[fortress-dwarves] assignGoalPlan failed:', err?.message || err);
+        return null;
+      });
+    }
+    return null;
   }
 
   async function requestBrainDecision(d, { overseerMessage = null, urgent = false } = {}) {
@@ -134,16 +184,30 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
     d.thought = res.thought;
     d.speech = res.speech || '';
     d.lastLlmDecisionAt = Date.now();
-    assignGoalForAction(d, res.action);
-    onLog?.(
-      `[${res.modelId === 'local-gguf-qwen2.5-0.5b' ? 'LLM' : 'AI'}] ${d.name} → ${res.action}: "${res.speech || res.thought}" (${res.latencyMs}ms)`
-    );
+    const goalPromise = assignGoalForAction(d, res.action, {
+      persistPlan: Boolean(overseerMessage),
+      objective: overseerMessage || `${res.action} duty`
+    });
+    if (goalPromise) await goalPromise;
+    onLog?.(`[LLM] ${d.name} -> ${res.action}: "${res.speech || res.thought}" (${res.latencyMs}ms)`);
     return res;
+  }
+
+  async function triggerDwarfConversation(idxA = 0, idxB = 1, topic = 'roof stress and iron smelting', autonomous = false) {
+    const a = dwarves[idxA % dwarves.length];
+    const b = dwarves[idxB % dwarves.length];
+    if (!a || !b || a === b) return null;
+    const conv = await brain.runConversation({ speaker: a, listener: b, topic, autonomous });
+    if (!conv || !Array.isArray(conv.turns)) return null;
+    a.speech = conv.turns[0]?.speech || a.speech;
+    b.speech = conv.turns[1]?.speech || b.speech;
+    onLog?.(`[CHAT] ${a.name} -> ${b.name}: "${a.speech}"`);
+    onLog?.(`[CHAT] ${b.name} -> ${a.name}: "${b.speech}"`);
+    return conv;
   }
 
   function alertHazard(message) {
     onLog?.(`[ULG2] ${message}`);
-    // Queue urgent LLM reaction for nearest dwarf when model is live
     if (brain.getStats().status === 'ready') {
       void requestBrainDecision(dwarves[0], { overseerMessage: `URGENT ALERT: ${message}`, urgent: true });
     }
@@ -152,19 +216,28 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
   function update(dtS) {
     const bStats = brain.getStats();
 
-    // Schedule real PeerCompute LLM cognition round-robin when ready
     globalThinkTimer -= dtS;
     if (bStats.status === 'ready' && bStats.queueLength < 2 && !bStats.busy && globalThinkTimer <= 0) {
-      globalThinkTimer = 2.4;
+      globalThinkTimer = 2.6;
       const d = dwarves[nextRoundRobin % dwarves.length];
       nextRoundRobin += 1;
       void requestBrainDecision(d);
     }
 
+    banterTimer -= dtS;
+    if (bStats.status === 'ready' && !bStats.busy && bStats.queueLength === 0 && banterTimer <= 0) {
+      banterTimer = 26.0;
+      const ia = Math.floor(Math.random() * dwarves.length);
+      const ib = (ia + 1 + Math.floor(Math.random() * (dwarves.length - 1))) % dwarves.length;
+      if (Math.hypot(dwarves[ia].pos[0] - dwarves[ib].pos[0], dwarves[ia].pos[2] - dwarves[ib].pos[2]) < 6.0) {
+        void triggerDwarfConversation(ia, ib, 'smelter heat and mine safety', true);
+      }
+    }
+
     for (const d of dwarves) {
       d.energy = Math.max(15, d.energy - dtS * 0.25);
-      d.thirst = Math.max(15, d.thirst - dtS * 0.3);
-      d.animPhase += dtS * 5.0;
+      d.thirst = Math.max(15, d.thirst - dtS * 0.30);
+      d.animPhase += dtS * 5.2;
 
       if (d.path && d.path.length > 0) {
         const tgt = d.path[0];
@@ -185,7 +258,6 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
         continue;
       }
 
-      // Perform physical action on arrival
       d.workTimer += dtS;
       if (d.workTimer < 2.2) continue;
       d.workTimer = 0;
@@ -197,13 +269,11 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
           const key = world.bank.rows[m - 1].key;
           world.setVoxel(tx, ty, tz, 0, 293.15);
           world.setDesig(tx, ty, tz, 0);
-          world.addLooseItem(tx + 0.5, 9, tz + 0.5, key, key === 'Fe2O3' || key === 'Cu' || key === 'Au' ? 'ore' : 'stone');
+          world.addLooseItem(tx + 0.5, ty, tz + 0.5, key, ['Fe2O3', 'Cu', 'Au', 'Ti', 'Ag'].includes(key) ? 'ore' : 'stone');
           fortressPhysics.spawnRubble(tx, ty, tz, key, 293.15, 7, 1.2);
           fortressPhysics.syncFullOccupancy();
           const stressRes = world.evaluateCaveInStress({ collapse: true });
-          for (const f of stressRes.failed) {
-            fortressPhysics.spawnRubble(f.x, f.y, f.z, f.matKey, f.tempK, 10, -2.0);
-          }
+          for (const f of stressRes.failed) fortressPhysics.spawnRubble(f.x, f.y, f.z, f.matKey, f.tempK, 10, -2.0);
           if (stressRes.failed.length > 0) {
             alertHazard(`${d.name} excavation triggered a roof collapse (${stressRes.failed.length} blocks)!`);
           }
@@ -211,9 +281,7 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
         d.targetCell = null;
       } else if (d.currentAction === 'BUILD_PILLAR' && d.targetCell) {
         const [tx, ty, tz] = d.targetCell;
-        for (let py = 9; py <= 11; py += 1) {
-          world.setVoxel(tx, py, tz, world.ids.iron, 293.15);
-        }
+        for (let py = 10; py <= 12; py += 1) world.setVoxel(tx, py, tz, world.ids.iron, 293.15, { trackFluid: false });
         world.setDesig(tx, ty, tz, 0);
         fortressPhysics.syncFullOccupancy();
         world.evaluateCaveInStress({ collapse: false });
@@ -221,14 +289,28 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
         d.targetCell = null;
       } else if (d.currentAction === 'SMELT') {
         fortressPhysics.stokeSmelter(Math.random() > 0.4 ? 'Fe' : 'Cu');
+      } else if (d.currentAction === 'CRAFT') {
+        fortressPhysics.craftAtWorkshop(d.role === 'Mason' ? 'mason' : (d.role === 'Woodcutter' ? 'carpenter' : 'forge'), d.matKey);
+      } else if (d.currentAction === 'BREW') {
+        fortressPhysics.craftAtWorkshop('brewery', 'Cu');
+      } else if (d.currentAction === 'PULL_LEVER') {
+        fortressPhysics.toggleFloodgate();
       } else if (d.currentAction === 'DRINK') {
         d.thirst = Math.min(100, d.thirst + 35);
       } else if (d.currentAction === 'REST') {
         d.energy = Math.min(100, d.energy + 40);
-      } else if (d.currentAction === 'HAUL' && world.looseItems.length > 0) {
-        const item = world.looseItems[0];
-        item.x = world.stockpilePos[0] + (Math.random() - 0.5) * 1.5;
-        item.z = world.stockpilePos[2] + (Math.random() - 0.5) * 1.5;
+      } else if (d.currentAction === 'HAUL') {
+        if (!d.carrying && d.targetItem) {
+          d.carrying = d.targetItem.matKey;
+          const idx = world.looseItems.indexOf(d.targetItem);
+          if (idx >= 0) world.looseItems.splice(idx, 1);
+          d.targetItem = null;
+          assignGoalForAction(d, 'HAUL');
+          continue;
+        } else if (d.carrying) {
+          world.addLooseItem(world.stockpilePos[0] + (Math.random() - 0.5) * 1.6, 10, world.stockpilePos[2] + (Math.random() - 0.5) * 1.6, d.carrying, 'stored');
+          d.carrying = null;
+        }
       }
       assignGoalForAction(d, d.currentAction === 'MINE' ? 'MINE' : 'EXPLORE');
     }
@@ -238,6 +320,7 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
     dwarves,
     update,
     requestBrainDecision,
+    triggerDwarfConversation,
     assignGoalForAction,
     alertHazard
   };

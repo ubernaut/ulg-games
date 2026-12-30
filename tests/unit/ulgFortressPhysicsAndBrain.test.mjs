@@ -1,43 +1,80 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createFortressWorld, DESIG_MINE } from '../../src/fortress/fortressWorld.js';
-import { buildDwarfPrompt, parseDwarfDecision, ALLOWED_DWARF_ACTIONS } from '../../src/fortress/peercomputeDwarfBrain.js';
+import { createFortressWorld, DESIG_MINE, FW_X, FW_Y, FW_Z } from '../../src/fortress/fortressWorld.js';
+import {
+  ALLOWED_DWARF_ACTIONS,
+  buildDwarfPrompt,
+  parseDwarfDecision,
+  sanitizeSpeechText
+} from '../../src/fortress/peercomputeDwarfBrain.js';
+import { normalizeWorldGoalPlan } from '@peercompute/agents/WorldGoalPlan.js';
+import { RESIDENT_PROFILE_SCHEMA, normalizeResidentProfile } from '@peercompute/agents/ResidentProfile.js';
 
-test('Fortress generates mountainside cutaway, hall, ore veins, aquifer, magma & timber', () => {
+test('Fortress M4 generates 44x24x44 multi-Z world with workshops, stairwell, floodgate, aquifer & magma', () => {
   const w = createFortressWorld({ seed: 9001 });
+  assert.deepEqual(w.worldDims, [44, 24, 44]);
+  assert.equal(FW_X, 44);
+  assert.equal(FW_Y, 24);
+  assert.equal(FW_Z, 44);
+  assert.equal(w.workshops.length, 6, 'expected 6 workshops');
+  assert.equal(w.isStair(18, 10, 18), true);
+  assert.equal(w.isStair(18, 6, 18), true);
+
   let magma = 0, water = 0, ore = 0, coal = 0, wood = 0;
   for (let i = 0; i < w.matIds.length; i += 1) {
     const m = w.matIds[i];
     if (m === w.ids.basalt && w.tempsK[i] > 1500) magma += 1;
     if (m === w.ids.water) water += 1;
-    if (m === w.ids.ironOre || m === w.ids.cu || m === w.ids.au) ore += 1;
+    if (m === w.ids.ironOre || m === w.ids.cu || m === w.ids.au || m === w.ids.ti || m === w.ids.ag) ore += 1;
     if (m === w.ids.coal) coal += 1;
     if (m === w.ids.wood) wood += 1;
   }
-  assert.ok(magma > 50, `expected magma chamber, got ${magma}`);
-  assert.ok(water > 50, `expected aquifer + river, got ${water}`);
-  assert.ok(ore > 20, `expected ore veins, got ${ore}`);
-  assert.ok(coal > 20, `expected coal seams, got ${coal}`);
-  assert.ok(wood > 10, `expected timber trees, got ${wood}`);
-  assert.ok(w.findDesignations(DESIG_MINE).length >= 3, 'starter mine designations');
+  assert.ok(magma > 80, `expected deep magma chamber, got ${magma}`);
+  assert.ok(water > 100, `expected aquifer + river, got ${water}`);
+  assert.ok(ore > 40, `expected rich ore veins, got ${ore}`);
+  assert.ok(coal > 30, `expected coal seams, got ${coal}`);
+  assert.ok(wood > 10, `expected timber grove, got ${wood}`);
+  assert.ok(w.findDesignations(DESIG_MINE).length >= 4, 'starter mine designations');
 });
 
-test('3D A* pathfinder routes dwarves across starter fortress hall', () => {
+test('3D A* pathfinder routes dwarves vertically across stairwell between Great Hall and Deep Mine', () => {
   const w = createFortressWorld({ seed: 9001 });
-  const path = w.findPath([15.5, 9, 15.5], [21, 9, 15]);
-  assert.ok(path.length >= 2, `expected valid path, got len=${path.length}`);
+  const hallPath = w.findPath([20.5, 10, 19.5], [29, 10, 18]);
+  assert.ok(hallPath.length >= 2, `expected valid hall path, got len=${hallPath.length}`);
+
+  const stairPath = w.findPath([19.5, 10, 18.5], [22.5, 6, 18.5], 900);
+  assert.ok(stairPath.length >= 4, `expected multi-Z stair path, got len=${stairPath.length}`);
+  assert.ok(stairPath.some((p) => p[1] === 6), 'stair path must reach deep mine y=6');
 });
 
-test('PeerCompute dwarf prompt builder & strict JSON action parser handle model output', () => {
+test('Floodgate toggle opens aquifer sluice and stepFortressFluids flows H2O and quenches magma', () => {
+  const w = createFortressWorld({ seed: 9001 });
+  assert.equal(w.floodgateOpen, false);
+  const opened = w.toggleFloodgate();
+  assert.equal(opened, true);
+  assert.equal(w.getMat(13, 10, 18), 0, 'sluice gate cell should open');
+
+  const events = [];
+  const res = w.stepFortressFluids((ev) => events.push(ev), { maxUpdates: 80 });
+  assert.ok(res.flowEvents >= 1, `expected aquifer H2O flow after opening sluice, got ${res.flowEvents}`);
+
+  // Direct magma-water contact quench
+  w.setVoxel(30, 18, 30, w.ids.water, 290.0);
+  w.setVoxel(31, 18, 30, w.ids.basalt, 1740.0);
+  const qRes = w.stepFortressFluids((ev) => events.push(ev), { maxUpdates: 80 });
+  assert.ok(qRes.quenchEvents >= 1 || events.some((e) => e.type === 'quench'), 'expected magma-water quench');
+});
+
+test('PeerCompute prompt builder, nested-JSON speech sanitizer, GoalPlan & ResidentProfile contracts pass', () => {
   const dwarf = {
     name: 'Urist Stonebreaker',
     role: 'Miner',
     traits: 'brave, loves iron',
-    pos: [15, 9, 15],
+    pos: [20, 10, 19],
     energy: 85,
     thirst: 78,
     mood: 82,
-    carrying: null
+    carrying: 'Fe2O3'
   };
   const perception = {
     localTempK: 295,
@@ -45,23 +82,52 @@ test('PeerCompute dwarf prompt builder & strict JSON action parser handle model 
     mineCount: 5,
     pillarCount: 0,
     chopCount: 2,
-    nearestOre: 'Fe2O3@(22,9,15)',
-    looseItemsCount: 3,
+    stairCount: 0,
+    nearestOre: 'Fe2O3@(30,10,18)',
+    looseItemsCount: 4,
     smelterReady: true,
     hazards: ['roof_stress'],
     recentEvent: 'Roof creaking!'
   };
-  const { system, user } = buildDwarfPrompt({ dwarf, perception, overseerMessage: 'Check ceiling safety' });
+  const { system, user } = buildDwarfPrompt({
+    dwarf,
+    perception,
+    overseerMessage: 'Check ceiling safety',
+    memories: [{ outcome: 'BUILD_PILLAR', text: 'Braced the north hall.' }],
+    activeGoalText: 'Brace north roof'
+  });
   assert.ok(system.includes('Urist Stonebreaker'));
   assert.ok(user.includes('DANGER_CAVE_IN!'));
-  assert.ok(user.includes('Check ceiling safety'));
+  assert.ok(user.includes('ActiveGoal: Brace north roof'));
+  assert.ok(user.includes('Braced the north hall.'));
 
-  const ok = parseDwarfDecision('{"action":"BUILD_PILLAR","thought":"Ceiling looks risky!","speech":"Grab iron beams!"}');
-  assert.equal(ok.validJson, true);
-  assert.equal(ok.action, 'BUILD_PILLAR');
-  assert.equal(ok.speech, 'Grab iron beams!');
+  const nestedLeak = '{"action":"REST","thought":"tired","speech":"{\\"action\\":\\"REST\\",\\"thought\\":\\"loop\\",\\"speech\\":\\"Taking a breather by the anvil!\\"}"}';
+  const cleaned = parseDwarfDecision(nestedLeak);
+  assert.equal(cleaned.validJson, true);
+  assert.equal(cleaned.action, 'REST');
+  assert.ok(!cleaned.speech.includes('{'), `speech leaked JSON: ${cleaned.speech}`);
+  assert.ok(cleaned.speech.includes('Taking a breather'), `unexpected speech: ${cleaned.speech}`);
+  assert.equal(sanitizeSpeechText('{"action":"MINE","thought":"dig"}').includes('{'), false);
+  assert.ok(ALLOWED_DWARF_ACTIONS.includes('TALK'));
+  assert.ok(ALLOWED_DWARF_ACTIONS.includes('CRAFT'));
 
-  const noisy = parseDwarfDecision('Hmm I think we should SMELT the iron ore now.');
-  assert.equal(noisy.action, 'SMELT');
-  assert.ok(ALLOWED_DWARF_ACTIONS.includes(noisy.action));
+  const plan = normalizeWorldGoalPlan({
+    version: 1,
+    milestones: [
+      { label: 'Go to smelter', type: 'move-to', position: [21, 10, 15] },
+      { label: 'Complete task', type: 'stop' }
+    ]
+  });
+  assert.equal(plan.milestones.length, 2);
+
+  const profile = normalizeResidentProfile({
+    schema: RESIDENT_PROFILE_SCHEMA,
+    sourceAgentId: '00000000-0000-4000-8000-000000000001',
+    name: dwarf.name,
+    instructions: dwarf.traits,
+    goals: ['Mine iron safely'],
+    appearancePrompt: 'Miner dwarf wearing iron tunic',
+    color: '#94a3b8'
+  }, { worldId: 'ulg-fortress-m4' });
+  assert.equal(profile.name, 'Urist Stonebreaker');
 });

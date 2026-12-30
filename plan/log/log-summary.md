@@ -6,12 +6,20 @@ resume the project. Do not duplicate task files, commit history, or routine chat
 Add dated entries in reverse chronological order when there is something worth
 preserving.
 
-## 2026-12-30
+## 2026-12-30 (M1-M4 deep buildout)
 
-- Built and verified the full `ulg-games` ULG2 demo suite on `feature/ulg2-demo-games` (Arcade Hub, ULG-Quake, ULG-Craft, and ULG-Fortress with live PeerCompute/Wllama local `Qwen2.5-0.5B.Q4_K_M.gguf` dwarf AI).
+- **M1 Shared Engine (`a8db55b`):** Wired ULG2 canonical `createUnifiedLawGraph` scheduler, `sync_solid_to_fvm` sub-stencil solid porosity coupling, 16-probe `sample_fvm_probes` GPU telemetry, GGX prefiltered latlong IBL, `2048x2048` 3x3 PCF soft shadows, triplanar PBR detail, faceted cleavage debris shards, Beer-Lambert refractive water/glass, EM-spectrum visor, and shared mobile touch controls (`src/shared/touchControls.js`).
+- **M2 ULG-Quake (`ab48725`):** Added material-specific ricochet/shatter/splinter ballistics, Thunderbolt chain plasma arcing, destructible corridor props (`C8H18` fuel drums, `Na` canisters, framed `C10H14O5` crates), standalone PBR fallback arena for GH Pages without `pak0.pak`, live FVM knockback, EM visor (`V`), exact 20% status-bar overlay clip, and shard scale/shading polish.
+- **M3 ULG-Craft (`b9aec8d`):** Added `craftMetallurgy.js` (ULG2 pickaxe wear/speed, furnace smelting, live `Al+Fe2O3` thermite & `Na+H2O` queries, `C8H18` enthalpy), expanded world to `96x48x96` multi-biome geology with vitrified `SiO2` glass, starter `Al2O3`/`MgO` blast furnace, volcanic magma vent, cellular fluid/magma/heat flow, day/night solar cycle, Forge & Craft drawer, EM visor, and touch controls.
+- **M4 ULG-Fortress:** Upgraded `peercomputeDwarfBrain.js` to full PeerCompute Agent OS (`AgentRecordStore`, `WorldMemoryStore`, `WorldGoalStore` strict FSM `paused -> planning -> ready`, `WorldGoalPlan`, `WorldStandingGoalStore`, `WorldKnowledgeStore` revision-ID reuse, `ResidentProfile`, 2-turn dwarf-to-dwarf conversations, truncated/nested JSON speech sanitization, optional `gemma-4-12B-it` GGUF route). Expanded fortress to `44x24x44` multi-Z with 6 workshops, vertical stairwell linking Great Hall and Deep Mine, iron floodgates + aquifer sluice flow, articulated dwarves carrying tools/blocks, Shift+Drag box designation, EM visor, and touch controls.
+- **Deploy:** All milestones rebuilt into `docs/` via `npm run build:pages`, fast-forwarded to `master`, and pushed to `origin/master`.
+
+## 2026-12-30 (initial v1 vertical slice)
+
+- Built and verified the initial `ulg-games` ULG2 demo suite on `feature/ulg2-demo-games` (Arcade Hub, ULG-Quake, ULG-Craft, and ULG-Fortress with live PeerCompute/Wllama local `Qwen2.5-0.5B.Q4_K_M.gguf` dwarf AI).
 - Consumed ULG2 (`aafda328`) strictly from detached worktree `/home/cos/.cache/ulg-worktrees/ulg2` and PeerCompute via leaf imports so neither upstream repo is modified.
 - Fixed ULG2 FVM integration (`wallBcMask: 0x07` matching `gamma = 1.32` `cv = 896.875`, removing `aux.y` writes reserved for reactor HX cooling, trilinear jittered volumetric raymarching) and switched Playwright to `chromium_headless_shell-1248` without `--headless=new` for real Vulkan WebGPU screenshots.
-- Full suite green: 12/12 unit tests, Vite build in 508 ms, and 4/4 Playwright Vulkan WebGPU E2E tests (32.6 s, zero errors).
+- Full v1 suite green: 12/12 unit tests, Vite build in 508 ms, and 4/4 Playwright Vulkan WebGPU E2E tests (32.6 s, zero errors).
 
 ## 2026-08-19
 

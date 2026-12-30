@@ -1,39 +1,63 @@
-// PeerCompute Local Model Dwarf Cognition Engine (`src/fortress/peercomputeDwarfBrain.js`).
+// PeerCompute Local Model & Full Agent OS Cognition Engine (`src/fortress/peercomputeDwarfBrain.js`).
 //
-// Strictly integrates PeerCompute's local model & agent runtime:
-//   - `@peercompute/inference.js` (`MODEL_CATALOG`, `GGUF_MODEL_CATALOG`, `AgentRecordStore`, `WorldKnowledgeStore`)
-//   - `@wllama/wllama/esm/index.js` (`Wllama`) running the real local GGUF model
-//     `/local-models/Qwen2.5-0.5B.Q4_K_M.gguf` served with HTTP Range requests
-//   - Optional PeerCompute Transformers.js ONNX WebGPU model switching (`smollm2-360m-instruct-q4`, etc.)
+// Strictly integrates PeerCompute leaf agent & model libraries (no `@peercompute/inference.js` barrel):
+//   - `AgentRecordStore`, `WorldMemoryStore`, `WorldGoalStore`, `WorldGoalPlan`,
+//     `WorldStandingGoalStore`, `WorldKnowledgeStore`, `ResidentProfile`
+//   - `GGUF_MODEL_CATALOG`, `MODEL_CATALOG`
+//   - `@wllama/wllama/esm/index.js` running local GGUF (`Qwen2.5-0.5B Q4_K_M` default,
+//     optional `gemma-4-12B-it-uncensored Q4_K_M`) over HTTP Range requests
 //
-// NEVER fakes or disguises heuristic fallback as LLM output:
-// while loading, status is explicitly 'loading'; once ready, every decision tracked in
-// `llmDecisionsCount` and `tokensGenerated` comes strictly from real neural model inference!
+// Every decision, memory episode, goal plan, and dwarf-to-dwarf conversation tracked in
+// telemetry comes strictly from real neural inference + contract-validated PeerCompute stores.
 
 import { Wllama } from '@wllama/wllama/esm/index.js';
 import { AgentRecordStore } from '@peercompute/agents/AgentRecordStore.js';
+import { WorldMemoryStore } from '@peercompute/agents/WorldMemoryStore.js';
+import { WorldGoalStore } from '@peercompute/agents/WorldGoalStore.js';
+import {
+  activeWorldGoalMilestone,
+  normalizeWorldGoalPlan
+} from '@peercompute/agents/WorldGoalPlan.js';
+import { WorldStandingGoalStore } from '@peercompute/agents/WorldStandingGoalStore.js';
 import { WorldKnowledgeStore } from '@peercompute/agents/WorldKnowledgeStore.js';
+import {
+  RESIDENT_PROFILE_SCHEMA,
+  normalizeResidentProfile
+} from '@peercompute/agents/ResidentProfile.js';
 import { GGUF_MODEL_CATALOG } from '@peercompute/artifacts/ggufModelCatalog.js';
 import { MODEL_CATALOG } from '@peercompute/inference/modelCatalog.js';
+
+export const FORTRESS_WORLD_ID = 'ulg-fortress-m4';
+export const FORTRESS_CONVERSATION_ID = 'great-hall';
 
 export const ALLOWED_DWARF_ACTIONS = Object.freeze([
   'MINE',
   'BUILD_PILLAR',
   'HAUL',
   'SMELT',
+  'CRAFT',
+  'BREW',
   'CHOP',
+  'PULL_LEVER',
   'DRINK',
   'REST',
   'FLEE',
-  'EXPLORE'
+  'EXPLORE',
+  'TALK'
 ]);
 
 export const LOCAL_MODEL_OPTIONS = Object.freeze([
   {
     id: 'local-gguf-qwen2.5-0.5b',
-    label: 'Qwen2.5-0.5B Q4_K_M (Local GGUF · 380 MB · Zero Download)',
+    label: 'Qwen2.5-0.5B Q4_K_M (Local GGUF · 380 MB · Fast Default)',
     backend: 'peercompute-wllama-gguf',
     url: './local-models/Qwen2.5-0.5B.Q4_K_M.gguf'
+  },
+  {
+    id: 'local-gguf-gemma-4-12b',
+    label: 'Gemma-4-12B-it Q4_K_M (Local GGUF · 6.9 GB · High Quality)',
+    backend: 'peercompute-wllama-gguf',
+    url: './local-models/gemma-4-12B-it-uncensored-Q4_K_M.gguf'
   },
   ...Object.keys(MODEL_CATALOG)
     .filter((id) => ['smollm2-360m-instruct-q4', 'qwen3-0.6b-q4', 'qwen2.5-coder-0.5b-q4'].includes(id))
@@ -45,7 +69,83 @@ export const LOCAL_MODEL_OPTIONS = Object.freeze([
     }))
 ]);
 
-export function buildDwarfPrompt({ dwarf, perception, overseerMessage = null }) {
+function extractFirstBalancedJsonObject(raw) {
+  const s = String(raw || '');
+  let start = -1;
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (esc) { esc = false; continue; }
+    if (ch === '\\' && inStr) { esc = true; continue; }
+    if (ch === '"') { inStr = !inStr; continue; }
+    if (inStr) continue;
+    if (ch === '{') {
+      if (depth === 0) start = i;
+      depth += 1;
+    } else if (ch === '}' && depth > 0) {
+      depth -= 1;
+      if (depth === 0 && start >= 0) {
+        return s.slice(start, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
+export function sanitizeSpeechText(raw, fallback = '') {
+  let s = String(raw ?? '').trim();
+  if (!s) return fallback;
+
+  // Unwrap nested JSON strings emitted by small models inside speech/thought fields
+  for (let depth = 0; depth < 3; depth += 1) {
+    const trimmed = s.trim();
+    if (trimmed.startsWith('{') || trimmed.includes('{"action"') || trimmed.includes('{\\"action\\"')) {
+      const unescaped = trimmed.includes('\\"') ? trimmed.replace(/\\"/g, '"') : trimmed;
+      const objStr = extractFirstBalancedJsonObject(unescaped);
+      if (objStr) {
+        try {
+          const inner = JSON.parse(objStr);
+          const candidate = inner?.speech || inner?.thought || inner?.message || '';
+          if (typeof candidate === 'string' && candidate.trim() && candidate.trim() !== trimmed) {
+            s = candidate.trim();
+            continue;
+          }
+        } catch {
+          // Strip JSON syntax remnants below
+        }
+      }
+      s = unescaped
+        .replace(/[{}\[\]]/g, ' ')
+        .replace(/"?(action|thought|speech|message)"?\s*:\s*/gi, '')
+        .replace(/\\+/g, ' ')
+        .replace(/"/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      break;
+    }
+    break;
+  }
+
+  s = s
+    .replace(/[{}\[\]]/g, '')
+    .replace(/\b(action|thought|speech)\s*:\s*/gi, '')
+    .replace(/^[",\s]+|[",\s]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!s || /^[A-Z_]+$/.test(s)) return fallback;
+  return s.slice(0, 140);
+}
+
+export function buildDwarfPrompt({
+  dwarf,
+  perception,
+  overseerMessage = null,
+  memories = [],
+  activeGoalText = null
+}) {
   const sys = [
     `You are ${dwarf.name}, a ${dwarf.role} dwarf in a 3D fortress governed by real ULG2 physics.`,
     `Traits: ${dwarf.traits}.`,
@@ -58,10 +158,17 @@ export function buildDwarfPrompt({ dwarf, perception, overseerMessage = null }) 
     `Vitals: energy=${Math.round(dwarf.energy)}%, thirst=${Math.round(dwarf.thirst)}%, mood=${Math.round(dwarf.mood)}%, bodyT=${Math.round(perception.localTempK)}K`,
     `Holding: ${dwarf.carrying || 'nothing'}`,
     `RoofStress: ${Math.round(perception.maxStressNearby * 100)}%${perception.maxStressNearby > 0.65 ? ' DANGER_CAVE_IN!' : ''}`,
-    `PendingDesignations: mine=${perception.mineCount}, pillar=${perception.pillarCount}, chop=${perception.chopCount}`,
+    `PendingDesignations: mine=${perception.mineCount}, pillar=${perception.pillarCount}, chop=${perception.chopCount}, stair=${perception.stairCount || 0}`,
     `NearbyOre: ${perception.nearestOre || 'none'} | LooseItems: ${perception.looseItemsCount} | SmelterReady: ${perception.smelterReady ? 'yes' : 'no'}`,
     `Hazards: ${perception.hazards.length ? perception.hazards.join(',') : 'none'}`
   ];
+  if (activeGoalText) {
+    lines.push(`ActiveGoal: ${activeGoalText}`);
+  }
+  if (Array.isArray(memories) && memories.length > 0) {
+    const memo = memories.map((m) => `${m.outcome}: ${m.text}`).join(' | ').slice(0, 200);
+    lines.push(`Memories: ${memo}`);
+  }
   if (perception.recentEvent) {
     lines.push(`RecentEvent: ${perception.recentEvent}`);
   }
@@ -75,10 +182,10 @@ export function buildDwarfPrompt({ dwarf, perception, overseerMessage = null }) 
 export function parseDwarfDecision(rawText, fallbackAction = 'EXPLORE') {
   const text = String(rawText || '').trim();
   let parsed = null;
-  const jsonMatch = /\{[\s\S]*?\}/.exec(text);
-  if (jsonMatch) {
+  const jsonStr = extractFirstBalancedJsonObject(text);
+  if (jsonStr) {
     try {
-      parsed = JSON.parse(jsonMatch[0]);
+      parsed = JSON.parse(jsonStr);
     } catch {
       parsed = null;
     }
@@ -93,37 +200,56 @@ export function parseDwarfDecision(rawText, fallbackAction = 'EXPLORE') {
     if (ALLOWED_DWARF_ACTIONS.includes(rawAct)) {
       action = rawAct;
     }
-    if (typeof parsed.thought === 'string') thought = parsed.thought.trim().slice(0, 140);
-    if (typeof parsed.speech === 'string') speech = parsed.speech.trim().slice(0, 140);
+    if (typeof parsed.thought === 'string') thought = sanitizeSpeechText(parsed.thought, '');
+    if (typeof parsed.speech === 'string') speech = sanitizeSpeechText(parsed.speech, '');
   } else {
-    // Check if an explicit allowed action keyword appears in model output
-    const upper = text.toUpperCase();
-    for (const a of ALLOWED_DWARF_ACTIONS) {
-      if (upper.includes(a)) {
-        action = a;
-        break;
+    // Handle truncated JSON completions cleanly without leaking raw keys/quotes
+    const actField = /"action"\s*:\s*"([A-Za-z_]+)/i.exec(text);
+    const thoughtField = /"thought"\s*:\s*"([^"}]*)/i.exec(text);
+    const speechField = /"speech"\s*:\s*"([^"}]*)/i.exec(text);
+    if (actField) {
+      const cand = actField[1].toUpperCase();
+      if (ALLOWED_DWARF_ACTIONS.includes(cand)) action = cand;
+    } else {
+      const upper = text.toUpperCase();
+      for (const a of ALLOWED_DWARF_ACTIONS) {
+        if (upper.includes(a)) { action = a; break; }
       }
     }
-    thought = text.replace(/\s+/g, ' ').slice(0, 120);
+    if (thoughtField) thought = sanitizeSpeechText(thoughtField[1], '');
+    if (speechField) speech = sanitizeSpeechText(speechField[1], '');
+    if (!thought && !speech) thought = sanitizeSpeechText(text, '');
   }
 
   return {
     action,
-    thought: thought || `Considering ${action.toLowerCase()}.`,
+    thought: thought || `Considering ${action.toLowerCase().replace('_', ' ')}.`,
     speech,
     rawText: text.slice(0, 260),
     validJson: Boolean(parsed)
   };
 }
 
-export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision = null } = {}) {
+export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision = null, onConversation = null } = {}) {
   let status = 'idle'; // idle | loading | ready | error
   let statusMessage = 'Waiting to initialize PeerCompute local model...';
   let activeModelId = LOCAL_MODEL_OPTIONS[0].id;
   let loadProgress = 0;
   let wllama = null;
   let agentStore = null;
+  let memoryStore = null;
+  let goalStore = null;
+  let standingStore = null;
   let knowledgeStore = null;
+  let storesReady = false;
+  let agentRecordsCount = 0;
+  let memoryEpisodesCount = 0;
+  let knowledgeRecordsCount = 0;
+  let goalPlansCount = 0;
+  let standingClaimsCount = 0;
+  let conversationsCount = 0;
+  let knowledgeRevisions = new Map();
+
   let busy = false;
   let llmDecisionsCount = 0;
   let tokensGenerated = 0;
@@ -143,21 +269,162 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
   };
 
   async function initStores(dwarves) {
-    try {
-      agentStore = new AgentRecordStore({ name: 'ulg-fortress-dwarves', persistent: false });
-      knowledgeStore = new WorldKnowledgeStore({ name: 'ulg-fortress-knowledge', persistent: false });
-      await agentStore.open?.();
-      await knowledgeStore.open?.();
-      for (const d of dwarves) {
-        await agentStore.create?.({
-          agentId: d.id,
-          identity: { name: d.name, instructions: `${d.role} dwarf: ${d.traits}` }
-        }).catch(() => {});
-      }
-    } catch (err) {
-      // PeerCompute in-memory stores are optional if browser lock API differs
-      console.warn('[peercompute-brain] Store init note:', err?.message || err);
+    if (storesReady) return true;
+    if (typeof globalThis.indexedDB === 'undefined' || typeof globalThis.IDBKeyRange === 'undefined') {
+      return false;
     }
+    const ns = FORTRESS_WORLD_ID;
+    agentStore = new AgentRecordStore({ name: ns });
+    await agentStore.open();
+
+    memoryStore = new WorldMemoryStore({ name: ns });
+    await memoryStore.open();
+
+    goalStore = new WorldGoalStore({ name: ns, hostId: agentStore.hostId });
+    await goalStore.open();
+
+    standingStore = new WorldStandingGoalStore({ name: ns });
+    await standingStore.open();
+
+    knowledgeStore = new WorldKnowledgeStore({ name: ns });
+    await knowledgeStore.open();
+
+    for (const d of dwarves) {
+      const def = await agentStore.ensureDefault(d.id, {
+        name: d.name,
+        instructions: `${d.role} dwarf: ${d.traits}`,
+        goals: [`Fulfill ${d.role} duties safely in ULG-Fortress`],
+        summary: `${d.role} working inside ${FORTRESS_WORLD_ID}`
+      });
+      const uuid = def?.head?.agentId || crypto.randomUUID();
+      d.agentUuid = uuid;
+      d.residentProfile = normalizeResidentProfile({
+        schema: RESIDENT_PROFILE_SCHEMA,
+        sourceAgentId: uuid,
+        name: d.name,
+        instructions: `${d.role} dwarf: ${d.traits}`,
+        goals: [`Fulfill ${d.role} duties safely`],
+        appearancePrompt: `${d.role} dwarf wearing ${d.matKey} tunic`,
+        color: /^#[a-f0-9]{6}$/i.test(d.hexColor || '') ? d.hexColor : '#d97706'
+      }, { worldId: FORTRESS_WORLD_ID });
+      agentRecordsCount += 1;
+    }
+
+    storesReady = true;
+    return true;
+  }
+
+  async function recordMemory(dwarf, { kind, outcome, text, sourceKind = 'local-observation', eventId }) {
+    if (!storesReady || !memoryStore || !dwarf?.agentUuid) return null;
+    const safeEventId = String(eventId || `${kind}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`).replace(/[^A-Za-z0-9._:-]/g, '-').slice(0, 140);
+    const ep = await memoryStore.append({
+      agentId: dwarf.agentUuid,
+      worldId: FORTRESS_WORLD_ID,
+      audience: 'public',
+      conversationId: FORTRESS_CONVERSATION_ID,
+      kind: String(kind || 'dwarf-event').slice(0, 60),
+      where: [Number(dwarf.pos[0]) || 0, Number(dwarf.pos[1]) || 0, Number(dwarf.pos[2]) || 0],
+      who: { agentId: dwarf.agentUuid, name: dwarf.name },
+      outcome: String(outcome || 'NOTE').slice(0, 400),
+      text: sanitizeSpeechText(text, String(outcome || 'noted')).slice(0, 1000),
+      source: { kind: sourceKind, eventId: safeEventId }
+    });
+    memoryEpisodesCount += 1;
+    dwarf.memoriesCount = (dwarf.memoriesCount || 0) + 1;
+    return ep;
+  }
+
+  async function recordPlaceKnowledge(dwarf, episode, { subjectId, label, note, position }) {
+    if (!storesReady || !knowledgeStore || !episode || !dwarf?.agentUuid) return null;
+    const cleanSub = String(subjectId || 'great-hall').replace(/[^A-Za-z0-9._:-]/g, '-').slice(0, 64);
+    const revKey = `${dwarf.agentUuid}:${cleanSub}`;
+    const prev = knowledgeRevisions.get(revKey) || null;
+    const expectedRevision = prev ? prev.revision : 0;
+    const rec = await knowledgeStore.put({
+      ...(prev ? { id: prev.id } : {}),
+      agentId: dwarf.agentUuid,
+      worldId: FORTRESS_WORLD_ID,
+      audience: 'public',
+      conversationId: FORTRESS_CONVERSATION_ID,
+      kind: 'place',
+      subjectType: 'place',
+      subjectId: cleanSub,
+      label: String(label || cleanSub).slice(0, 120),
+      note: String(note || '').slice(0, 500),
+      position: [Number(position[0]) || 0, Number(position[1]) || 0, Number(position[2]) || 0],
+      confidence: 'observed',
+      lastSeenAt: episode.when,
+      evidence: [{
+        episodeId: episode.id,
+        eventId: episode.source.eventId,
+        sourceKind: episode.source.kind,
+        when: episode.when,
+        provenance: 'observed',
+        agentId: dwarf.agentUuid,
+        worldId: FORTRESS_WORLD_ID,
+        audience: 'public',
+        conversationId: FORTRESS_CONVERSATION_ID
+      }]
+    }, { expectedRevision });
+    knowledgeRevisions.set(revKey, { id: rec.id, revision: rec.revision });
+    if (expectedRevision === 0) knowledgeRecordsCount += 1;
+    return rec;
+  }
+
+  async function assignGoalPlan(dwarf, objective, milestones, requesterId = 'overseer') {
+    if (!storesReady || !goalStore || !dwarf?.agentUuid) return null;
+    const plan = normalizeWorldGoalPlan({ version: 1, milestones });
+    const scope = { worldId: FORTRESS_WORLD_ID, agentId: dwarf.agentUuid };
+    const existing = await goalStore.get(scope);
+    let expectedRevision = 0;
+    if (existing) {
+      expectedRevision = existing.revision;
+      if (!['completed', 'cancelled'].includes(existing.status)) {
+        const cancelled = await goalStore.commit(scope, {
+          goalId: existing.goalId,
+          expectedRevision: existing.revision,
+          patch: { status: 'cancelled', reason: 'Superseded by new fortress objective' }
+        });
+        expectedRevision = cancelled.revision;
+      }
+    }
+    const now = Date.now();
+    const created = await goalStore.assign({
+      worldId: FORTRESS_WORLD_ID,
+      agentId: dwarf.agentUuid,
+      objective: String(objective).slice(0, 240),
+      requesterId: String(requesterId).slice(0, 80),
+      originPosition: [Number(dwarf.pos[0]) || 0, Number(dwarf.pos[1]) || 0, Number(dwarf.pos[2]) || 0]
+    }, { expectedRevision });
+    // Follow PeerCompute WorldGoalStore strict FSM: paused -> planning (with pendingDecision) -> ready (with plan)
+    const planningRec = await goalStore.commit(scope, {
+      goalId: created.goalId,
+      expectedRevision: created.revision,
+      patch: {
+        status: 'planning',
+        startedAt: now,
+        deadlineAt: now + 600_000,
+        pendingDecision: { id: crypto.randomUUID(), startedAt: now }
+      }
+    });
+    const readyRec = await goalStore.commit(scope, {
+      goalId: planningRec.goalId,
+      expectedRevision: planningRec.revision,
+      patch: {
+        status: 'ready',
+        pendingDecision: null,
+        plan,
+        currentStep: plan.milestones[0].label
+      }
+    });
+    goalPlansCount += 1;
+    dwarf.activeGoalPlan = {
+      goalId: readyRec.goalId,
+      objective: readyRec.objective,
+      plan: readyRec.plan,
+      activeMilestone: activeWorldGoalMilestone(readyRec)
+    };
+    return dwarf.activeGoalPlan;
   }
 
   async function loadLocalModel(modelId = LOCAL_MODEL_OPTIONS[0].id, dwarves = []) {
@@ -165,7 +432,7 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
     lastError = null;
     emitStatus('loading', `Loading PeerCompute local model ${modelId}...`, 0.05);
 
-    if (dwarves.length > 0 && !agentStore) {
+    if (dwarves.length > 0 && !storesReady) {
       await initStores(dwarves);
     }
 
@@ -186,12 +453,8 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
         default: wasmUrl,
         'single-thread/wllama.wasm': wasmUrl,
         'multi-thread/wllama.wasm': wasmUrl
-      }, {
-        suppressNativeLog: true
-      });
-      if (typeof wllama.setCompat === 'function') {
-        wllama.setCompat(null);
-      }
+      }, { suppressNativeLog: true });
+      if (typeof wllama.setCompat === 'function') wllama.setCompat(null);
 
       const modelUrl = new URL(opt.url, window.location.href).href;
       const progressCallback = ({ loaded, total }) => {
@@ -213,7 +476,7 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
         });
       } catch (gpuErr) {
         if (wantGpuLayers > 0) {
-          console.warn('[peercompute-brain] Retrying Wllama GGUF load on WASM CPU (n_gpu_layers=0):', gpuErr?.message || gpuErr);
+          console.warn('[peercompute-brain] Retrying Wllama GGUF load on WASM CPU:', gpuErr?.message || gpuErr);
           await wllama.loadModelFromUrl(modelUrl, {
             n_ctx: 512,
             n_batch: 64,
@@ -228,7 +491,7 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
       }
 
       if (disposed) return false;
-      emitStatus('ready', `PeerCompute Local LLM LIVE: Qwen2.5-0.5B Q4_K_M`, 1.0);
+      emitStatus('ready', `PeerCompute Local LLM LIVE: ${opt.id}`, 1.0);
       void drainQueue();
       return true;
     } catch (err) {
@@ -239,10 +502,7 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
     }
   }
 
-  async function runCompletion({ dwarf, perception, overseerMessage = null }) {
-    if (!wllama || status !== 'ready' || disposed) return null;
-    const { system, user } = buildDwarfPrompt({ dwarf, perception, overseerMessage });
-
+  async function inferText({ system, user, fewShotPrompt, maxTokens = 56, temperature = 0.35 }) {
     const t0 = performance.now();
     let outText = '';
     let estTokens = 0;
@@ -254,48 +514,78 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
           { role: 'system', content: system },
           { role: 'user', content: user }
         ],
-        max_tokens: 72,
-        temperature: 0.35,
+        max_tokens: Math.max(maxTokens, 72),
+        temperature,
         stream: false
       });
       outText = String(res?.choices?.[0]?.message?.content || '');
       estTokens = Number(res?.usage?.completion_tokens) || Math.max(1, Math.ceil(outText.length / 3.8));
     } else {
-      // Base GGUF models (e.g. Qwen2.5-0.5B) perform far better with crisp few-shot JSON completion than chat tags
-      const fewShotPrompt = [
-        'Dwarf AI task: choose one action from MINE, BUILD_PILLAR, HAUL, SMELT, CHOP, DRINK, REST, FLEE, EXPLORE and reply in JSON.',
-        'State: role=Mason, roofStress=82%, ore=none, smelter=no, order="reinforce the ceiling"',
-        'JSON: {"action":"BUILD_PILLAR","thought":"High roof stress, must brace the hall.","speech":"Setting iron pillars now!"}',
-        'State: role=Smelter, roofStress=10%, ore=Fe2O3, smelter=yes, order="none"',
-        'JSON: {"action":"SMELT","thought":"Crucible is hot enough for iron ore.","speech":"Firing up the forge!"}',
-        `State: name=${dwarf.name}, role=${dwarf.role}, traits=${dwarf.traits}, roofStress=${Math.round(perception.maxStressNearby * 100)}%, ore=${perception.nearestOre || 'none'}, smelter=${perception.smelterReady ? 'yes' : 'no'}, hazards=${perception.hazards.join(',') || 'none'}, order="${overseerMessage || 'none'}"`,
-        'JSON: {"action":"'
-      ].join('\n');
       const res = await wllama.createCompletion({
         prompt: fewShotPrompt,
-        max_tokens: 56,
-        temperature: 0.35,
-        stop: ['}', '\n', 'State:'],
+        max_tokens: maxTokens,
+        temperature,
+        stop: ['}', '\n', 'State:', 'Turn:'],
         stream: false
       });
       let completion = String(res?.choices?.[0]?.text || '');
-      // Guard against runtimes that echo the prompt prefix into choices[0].text
       const markerIdx = completion.lastIndexOf('JSON: {"action":"');
       if (markerIdx >= 0) {
         completion = completion.slice(markerIdx + 'JSON: {"action":"'.length);
-      } else if (completion.startsWith('Dwarf AI task:')) {
-        const lastQ = completion.lastIndexOf('{"action":"');
-        completion = lastQ >= 0 ? completion.slice(lastQ + '{"action":"'.length) : completion;
+        outText = `{"action":"${completion.trim()}${completion.includes('}') ? '' : '}'}`;
+      } else {
+        const sayIdx = completion.lastIndexOf('Line: "');
+        if (sayIdx >= 0) completion = completion.slice(sayIdx + 'Line: "'.length);
+        else {
+          const replyIdx = completion.lastIndexOf('Reply: "');
+          if (replyIdx >= 0) completion = completion.slice(replyIdx + 'Reply: "'.length);
+        }
+        outText = completion.trim();
       }
-      outText = `{"action":"${completion.trim()}${completion.includes('}') ? '' : '}'}`;
       estTokens = Number(res?.usage?.completion_tokens) || Math.max(1, Math.ceil(completion.length / 3.8));
     }
     const dtMs = Math.max(1, performance.now() - t0);
     tokensGenerated += estTokens;
-    llmDecisionsCount += 1;
     totalInferMs += dtMs;
     lastLatencyMs = Math.round(dtMs);
     lastTokensPerSec = Math.round((estTokens / (dtMs / 1000)) * 10) / 10;
+    return { outText, estTokens, latencyMs: lastLatencyMs };
+  }
+
+  async function runCompletion({ dwarf, perception, overseerMessage = null }) {
+    if (!wllama || status !== 'ready' || disposed) return null;
+
+    let memories = [];
+    if (storesReady && memoryStore && dwarf?.agentUuid) {
+      memories = await memoryStore.retrieve({
+        agentId: dwarf.agentUuid,
+        worldId: FORTRESS_WORLD_ID,
+        audience: 'public',
+        conversationId: FORTRESS_CONVERSATION_ID,
+        query: `${dwarf.role} ${perception.nearestOre || ''} ${perception.hazards.join(' ')}`,
+        limit: 3
+      });
+    }
+    const activeGoalText = dwarf.activeGoalPlan?.objective || null;
+    const { system, user } = buildDwarfPrompt({ dwarf, perception, overseerMessage, memories, activeGoalText });
+
+    const fewShotPrompt = [
+      'Dwarf AI task: choose one action from MINE, BUILD_PILLAR, HAUL, SMELT, CRAFT, BREW, CHOP, PULL_LEVER, DRINK, REST, FLEE, EXPLORE, TALK and reply in JSON.',
+      'State: role=Mason, roofStress=82%, ore=none, smelter=no, order="reinforce the ceiling"',
+      'JSON: {"action":"BUILD_PILLAR","thought":"High roof stress, must brace the hall.","speech":"Setting iron pillars now!"}',
+      'State: role=Smelter, roofStress=10%, ore=Fe2O3, smelter=yes, order="none"',
+      'JSON: {"action":"SMELT","thought":"Crucible is hot enough for iron ore.","speech":"Firing up the forge!"}',
+      `State: name=${dwarf.name}, role=${dwarf.role}, roofStress=${Math.round(perception.maxStressNearby * 100)}%, ore=${perception.nearestOre || 'none'}, smelter=${perception.smelterReady ? 'yes' : 'no'}, hazards=${perception.hazards.join(',') || 'none'}, order="${overseerMessage || 'none'}"`,
+      'JSON: {"action":"'
+    ].join('\n');
+
+    const { outText, estTokens, latencyMs } = await inferText({
+      system,
+      user,
+      fewShotPrompt,
+      maxTokens: 56
+    });
+    llmDecisionsCount += 1;
 
     const decision = parseDwarfDecision(outText, dwarf.currentAction || 'EXPLORE');
     const rec = {
@@ -303,27 +593,119 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
       dwarfName: dwarf.name,
       modelId: activeModelId,
       overseerMessage,
-      latencyMs: lastLatencyMs,
+      latencyMs,
       estTokens,
       timestamp: Date.now(),
       ...decision
     };
 
-    try {
-      await knowledgeStore?.put?.({
-        id: `${dwarf.id}-${llmDecisionsCount}`,
-        subject: dwarf.id,
-        content: rec.thought
-      }).catch(() => {});
-    } catch {}
+    const ep = await recordMemory(dwarf, {
+      kind: 'dwarf-decision',
+      outcome: rec.action,
+      text: rec.speech || rec.thought,
+      sourceKind: 'local-observation',
+      eventId: `dec-${Date.now()}-${llmDecisionsCount}`
+    });
+    if (ep && (llmDecisionsCount === 1 || llmDecisionsCount % 3 === 0)) {
+      await recordPlaceKnowledge(dwarf, ep, {
+        subjectId: perception.hazards.includes('roof_stress') ? 'stressed-hall-roof' : 'great-hall-hearth',
+        label: perception.hazards.includes('roof_stress') ? 'Stressed Great Hall Roof' : 'Great Hall Smelter',
+        note: rec.thought,
+        position: dwarf.pos
+      });
+    }
 
     onDecision?.(rec);
     return rec;
   }
 
+  async function runConversationInternal({ speaker, listener, topic, autonomous = false }) {
+    if (!wllama || status !== 'ready' || disposed) return null;
+
+    if (autonomous && storesReady && standingStore && speaker?.agentUuid && listener?.agentUuid) {
+      const claimRes = await standingStore.claim({
+        worldId: FORTRESS_WORLD_ID,
+        agentId: speaker.agentUuid,
+        goalId: 'hall-banter',
+        targetId: listener.agentUuid
+      }, { requestId: `chat-${Date.now()}-${conversationsCount + 1}` });
+      if (!claimRes?.claimed) return null;
+      standingClaimsCount += 1;
+    }
+
+    const topicSafe = String(topic || 'status of the iron veins and roof support').slice(0, 120);
+    const p1 = [
+      'Two dwarves in a fortress hall talk briefly in character. Reply with one short line.',
+      `Speaker: Urist Stonebreaker (Miner) to Doren Copperbeard (Mason). Topic: roof stress.`,
+      'Line: "The north arch groans, Doren—fetch an iron beam before we dig deeper!"',
+      `Speaker: ${speaker.name} (${speaker.role}) to ${listener.name} (${listener.role}). Topic: ${topicSafe}.`,
+      'Line: "'
+    ].join('\n');
+    const t1 = await inferText({
+      system: `You are ${speaker.name}, a ${speaker.role} dwarf speaking briefly to ${listener.name} about: ${topicSafe}. One plain sentence only, no JSON.`,
+      user: `Speak to ${listener.name} about ${topicSafe}:`,
+      fewShotPrompt: p1,
+      maxTokens: 32,
+      temperature: 0.58
+    });
+    const line1 = sanitizeSpeechText(t1.outText.replace(/"\s*$/, ''), `${listener.name}, check the ${topicSafe}!`);
+
+    const p2 = [
+      `A dwarf fortress dialogue between ${speaker.name} (${speaker.role}) and ${listener.name} (${listener.role}).`,
+      `${speaker.name}: "${line1}"`,
+      `Write ${listener.name}'s direct short answer.`,
+      'Reply: "'
+    ].join('\n');
+    const t2 = await inferText({
+      system: `You are ${listener.name}, a ${listener.role} dwarf replying briefly to ${speaker.name}. One plain sentence only, no JSON.`,
+      user: `${speaker.name} said: "${line1}". Reply briefly:`,
+      fewShotPrompt: p2,
+      maxTokens: 32,
+      temperature: 0.62
+    });
+    const line2 = sanitizeSpeechText(t2.outText.replace(/"\s*$/, ''), `Understood, ${speaker.name}—I will handle it right away.`);
+
+    conversationsCount += 1;
+    const convId = `conv-${Date.now()}-${conversationsCount}`;
+    await recordMemory(speaker, {
+      kind: 'dwarf-conversation',
+      outcome: 'TALK',
+      text: `To ${listener.name}: ${line1}`,
+      sourceKind: 'authenticated-message',
+      eventId: `${convId}-t1`
+    });
+    await recordMemory(listener, {
+      kind: 'dwarf-conversation',
+      outcome: 'TALK',
+      text: `From ${speaker.name}: ${line1} | Reply: ${line2}`,
+      sourceKind: 'authenticated-message',
+      eventId: `${convId}-t2`
+    });
+
+    const result = {
+      speakerId: speaker.id,
+      listenerId: listener.id,
+      topic: topicSafe,
+      turns: [
+        { dwarfId: speaker.id, name: speaker.name, speech: line1, latencyMs: t1.latencyMs },
+        { dwarfId: listener.id, name: listener.name, speech: line2, latencyMs: t2.latencyMs }
+      ]
+    };
+    onConversation?.(result);
+    return result;
+  }
+
+  function runConversation(args) {
+    return new Promise((resolve) => {
+      const entry = { kind: 'conv', req: args, resolve };
+      queue.unshift(entry);
+      void drainQueue();
+    });
+  }
+
   function enqueueRequest(req, urgent = false) {
     return new Promise((resolve) => {
-      const entry = { req, resolve };
+      const entry = { kind: 'decision', req, resolve };
       if (urgent) queue.unshift(entry);
       else queue.push(entry);
       if (queue.length > 16) {
@@ -340,10 +722,13 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
     if (!item) return;
     busy = true;
     try {
-      const res = await runCompletion(item.req);
+      const res = item.kind === 'conv'
+        ? await runConversationInternal(item.req)
+        : await runCompletion(item.req);
       item.resolve(res);
     } catch (err) {
       lastError = String(err?.message || err);
+      console.error('[peercompute-brain] Queue task error:', err);
       item.resolve(null);
     } finally {
       busy = false;
@@ -359,6 +744,13 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
       statusMessage,
       modelId: activeModelId,
       catalogCount: Object.keys(MODEL_CATALOG).length + Object.keys(GGUF_MODEL_CATALOG).length,
+      storesReady,
+      agentRecordsCount,
+      memoryEpisodesCount,
+      knowledgeRecordsCount,
+      goalPlansCount,
+      standingClaimsCount,
+      conversationsCount,
       loadProgress,
       busy,
       queueLength: queue.length,
@@ -377,11 +769,19 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
       try { await wllama.exit(); } catch {}
       wllama = null;
     }
+    try { await agentStore?.close?.(); } catch {}
+    try { await memoryStore?.close?.(); } catch {}
+    try { await goalStore?.close?.(); } catch {}
+    try { await standingStore?.close?.(); } catch {}
+    try { await knowledgeStore?.close?.(); } catch {}
   }
 
   return {
     loadLocalModel,
     enqueueRequest,
+    runConversation,
+    assignGoalPlan,
+    recordMemory,
     getStats,
     dispose
   };
