@@ -6,6 +6,13 @@ resume the project. Do not duplicate task files, commit history, or routine chat
 Add dated entries in reverse chronological order when there is something worth
 preserving.
 
+## 2026-12-30
+
+- Built and verified the full `ulg-games` ULG2 demo suite on `feature/ulg2-demo-games` (Arcade Hub, ULG-Quake, ULG-Craft, and ULG-Fortress with live PeerCompute/Wllama local `Qwen2.5-0.5B.Q4_K_M.gguf` dwarf AI).
+- Consumed ULG2 (`aafda328`) strictly from detached worktree `/home/cos/.cache/ulg-worktrees/ulg2` and PeerCompute via leaf imports so neither upstream repo is modified.
+- Fixed ULG2 FVM integration (`wallBcMask: 0x07` matching `gamma = 1.32` `cv = 896.875`, removing `aux.y` writes reserved for reactor HX cooling, trilinear jittered volumetric raymarching) and switched Playwright to `chromium_headless_shell-1248` without `--headless=new` for real Vulkan WebGPU screenshots.
+- Full suite green: 12/12 unit tests, Vite build in 508 ms, and 4/4 Playwright Vulkan WebGPU E2E tests (32.6 s, zero errors).
+
 ## 2026-08-19
 
 - Replaced the monolithic detailed development log with one log per branch
