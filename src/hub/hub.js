@@ -20,7 +20,7 @@ async function probe() {
   }
 
   try {
-    const res = await fetch('/local-models/Qwen2.5-0.5B.Q4_K_M.gguf', { method: 'HEAD' });
+    const res = await fetch('./local-models/Qwen2.5-0.5B.Q4_K_M.gguf', { method: 'HEAD' });
     if (res.ok) {
       const len = Number(res.headers.get('content-length') || 0);
       state.localModelAvailable = true;

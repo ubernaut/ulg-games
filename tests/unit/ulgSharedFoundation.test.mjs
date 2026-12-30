@@ -6,9 +6,15 @@ import {
   FORTRESS_MATERIALS,
   createGameMaterialBank,
   computeMaxCantileverSpanM,
-  computeFractureToughnessScale
+  computeFractureToughnessScale,
+  queryMaterialReactions,
+  computeToolEfficiency,
+  computeElectricalConductivityClass,
+  resolveDynamicMaterial
 } from '../../src/shared/ulgMaterialLibrary.js';
 import { UNIFIED_MAT_ROW_FLOATS } from '@ulg/src/runtime/unified/unifiedAbi.js';
+import { createFacetedShardGeometry } from '@ulg/src/visualization/ulgFacetedShardGeometry.js';
+import { buildGgxPrefilteredLatlongMips } from '@ulg/src/visualization/nativeEnvironmentPrefilter.js';
 
 test('createGameMaterialBank resolves real ULG Gate 1-2 values for all 3 game sets', () => {
   for (const [name, list] of [
@@ -58,4 +64,42 @@ test('derived material invariants match physical expectations', () => {
     computeFractureToughnessScale(fe) > computeFractureToughnessScale(clay),
     `Fe toughness (${computeFractureToughnessScale(fe)}) should exceed clay (${computeFractureToughnessScale(clay)})`
   );
+});
+
+test('ULG2 chemistry queries, tool efficiency, electrical conductivity & visualization libs work', () => {
+  const naH2o = queryMaterialReactions('Na', 'H2O');
+  assert.ok(naH2o.length >= 1, 'Na + H2O should yield real reaction candidates');
+  assert.ok(naH2o[0].equation.includes('NaOH'), `unexpected Na+H2O eq: ${naH2o[0].equation}`);
+  assert.equal(naH2o[0].isExothermic, true);
+  assert.ok(naH2o[0].gasProducts.includes('H2'));
+
+  const thermite = queryMaterialReactions('Fe2O3', 'Al');
+  assert.ok(Array.isArray(thermite));
+  assert.ok(thermite.length >= 1, 'Fe2O3 + Al thermite candidate expected');
+
+  const bank = createGameMaterialBank(VOXELCRAFT_MATERIALS);
+  const wEff = computeToolEfficiency(bank.getMaterialInfo('W'), bank.getMaterialInfo('KAlSi3O8'));
+  const feEff = computeToolEfficiency(bank.getMaterialInfo('Fe'), bank.getMaterialInfo('KAlSi3O8'));
+  const cuEff = computeToolEfficiency(bank.getMaterialInfo('Cu'), bank.getMaterialInfo('KAlSi3O8'));
+  const woodEff = computeToolEfficiency(bank.getMaterialInfo('C10H14O5'), bank.getMaterialInfo('KAlSi3O8'));
+  assert.ok(wEff.speedMultiplier > feEff.speedMultiplier && feEff.speedMultiplier > woodEff.speedMultiplier,
+    `expected W > Fe > wood tool speed, got W=${wEff.speedMultiplier} Fe=${feEff.speedMultiplier} wood=${woodEff.speedMultiplier}`);
+  assert.ok(feEff.speedMultiplier >= cuEff.speedMultiplier, 'Fe >= Cu');
+
+  assert.equal(computeElectricalConductivityClass(bank.getMaterialInfo('Cu')).kind, 'conductor');
+  assert.equal(computeElectricalConductivityClass(bank.getMaterialInfo('Fe')).kind, 'conductor');
+  assert.equal(computeElectricalConductivityClass(bank.getMaterialInfo('H2O')).kind, 'electrolyte');
+  assert.equal(computeElectricalConductivityClass(bank.getMaterialInfo('SiO2')).kind, 'insulator');
+  assert.ok(resolveDynamicMaterial('Ti')?.meltTempK > 1800, 'dynamic Ti lookup');
+
+  const shard = createFacetedShardGeometry({ asymmetry: 0.36, seedOffset: 0.7 });
+  assert.equal(shard.triangleCount, 20);
+  assert.equal(shard.indices.length, 60);
+  assert.equal(shard.vertices.length, 60 * 6);
+
+  const px = new Uint8ClampedArray(16 * 8 * 4).fill(128);
+  const mips = buildGgxPrefilteredLatlongMips({ pixels: px, width: 16, height: 8, mipLevelCount: 3, sampleCount: 8 });
+  assert.equal(mips.length, 3);
+  assert.equal(mips[0].width, 16);
+  assert.equal(mips[2].width, 4);
 });

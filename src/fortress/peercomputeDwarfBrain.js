@@ -33,7 +33,7 @@ export const LOCAL_MODEL_OPTIONS = Object.freeze([
     id: 'local-gguf-qwen2.5-0.5b',
     label: 'Qwen2.5-0.5B Q4_K_M (Local GGUF · 380 MB · Zero Download)',
     backend: 'peercompute-wllama-gguf',
-    url: '/local-models/Qwen2.5-0.5B.Q4_K_M.gguf'
+    url: './local-models/Qwen2.5-0.5B.Q4_K_M.gguf'
   },
   ...Object.keys(MODEL_CATALOG)
     .filter((id) => ['smollm2-360m-instruct-q4', 'qwen3-0.6b-q4', 'qwen2.5-coder-0.5b-q4'].includes(id))
@@ -181,7 +181,7 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
     }
 
     try {
-      const wasmUrl = new URL('/wllama-assets/esm/wasm/wllama.wasm', window.location.origin).href;
+      const wasmUrl = new URL('./wllama-assets/esm/wasm/wllama.wasm', window.location.href).href;
       wllama = new Wllama({
         default: wasmUrl,
         'single-thread/wllama.wasm': wasmUrl,
@@ -193,7 +193,7 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
         wllama.setCompat(null);
       }
 
-      const modelUrl = new URL(opt.url, window.location.origin).href;
+      const modelUrl = new URL(opt.url, window.location.href).href;
       const progressCallback = ({ loaded, total }) => {
         if (total > 0) {
           const frac = Math.max(0.05, Math.min(0.96, loaded / total));

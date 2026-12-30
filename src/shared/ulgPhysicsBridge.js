@@ -1,13 +1,10 @@
 // Shared ULG2 Live WebGPU Physics Bridge (`src/shared/ulgPhysicsBridge.js`).
 //
-// Directly executes ULG2's canonical WebGPU multiphysics stack:
-//   - `createSpatialWorldGpu`
-//   - `createUnifiedMlsMpmContinuumOperator`
-//   - `createCompressibleMultiphaseFvmOperator`
-//   - `createGate2ChemistryOperator`
-// Plus one fused GPU compute module for:
-//   - Blast overpressure + thermal energy injection into FVM fluid AND MPM particles
-//   - Solid voxel occupancy collision (destructible terrain / BSP walls) against MPM particles
+// Directly executes ULG2's canonical Schroeder SS-epoch Law-DAG (`createUnifiedLawGraph`):
+//   1. `game-solid-world-coupling` (solid-voxel -> FVM wall porosity + blast/thermal + MPM collision + fluid probes)
+//   2. `createUnifiedMlsMpmContinuumOperator`
+//   3. `createCompressibleMultiphaseFvmOperator`
+//   4. `createGate2ChemistryOperator`
 
 import {
   GPU_BUFFER_USAGE,
@@ -18,10 +15,14 @@ import {
   UNIFIED_MPM_META_U32S,
   UNIFIED_MPM_PARTICLE_FLOATS
 } from '@ulg/src/runtime/unified/unifiedAbi.js';
+import { LAW_SPATIAL_AUTHORITIES } from '@ulg/src/runtime/sph/lawAdapterContract.js';
+import { createUnifiedLawGraph } from '@ulg/src/runtime/unified/unifiedLawGraph.js';
 import { createSpatialWorldGpu } from '@ulg/src/runtime/unified/spatialWorldGpu.js';
 import { createUnifiedMlsMpmContinuumOperator } from '@ulg/src/runtime/unified/operators/unifiedMlsMpmContinuumGpu.js';
 import { createCompressibleMultiphaseFvmOperator } from '@ulg/src/runtime/unified/operators/compressibleMultiphaseFvmGpu.js';
 import { createGate2ChemistryOperator } from '@ulg/src/runtime/unified/operators/gate2ChemistryOperatorGpu.js';
+
+export const MAX_FLUID_PROBES = 16;
 
 const ULG_GAME_COLLIDE_AND_BLAST_WGSL = /* wgsl */ `
 ${UNIFIED_MAT_ROW_WGSL}
@@ -44,6 +45,8 @@ struct GameWorldParams {
 @group(0) @binding(4) var<storage, read> mpm_meta: array<UnifiedMpmMeta>;
 @group(0) @binding(5) var<storage, read_write> fluid_cells: array<UnifiedFluidCell>;
 @group(0) @binding(6) var<uniform> fgrid: ActiveGridHeader;
+@group(0) @binding(7) var<storage, read> probe_pos: array<vec4<f32>>;
+@group(0) @binding(8) var<storage, read_write> probe_out: array<vec4<f32>>;
 
 fn is_cell_solid(ix: i32, iy: i32, iz: i32) -> bool {
   let nx = i32(gp.grid_dims.x);
@@ -232,9 +235,67 @@ fn blast_fluid(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   fc.cons0 = vec4<f32>(rho_new, mom_new.x, mom_new.y, mom_new.z);
   fc.cons1 = vec4<f32>(e_new, clamp(fc.cons1.y + 0.85 * falloff, 0.0, 2.5), fc.cons1.z, clamp(fc.cons1.w + h2_add, 0.0, 0.5));
-  fc.prim = vec4<f32>(p_new, t_new, clamp(fc.prim.z + 0.65 * falloff, 0.0, 1.0), 1.0);
+  fc.prim = vec4<f32>(p_new, t_new, clamp(fc.prim.z + 0.65 * falloff, 0.0, 1.0), fc.prim.w);
   // Leave fc.aux.y untouched (0.0): ULG2 FVM reserves aux.y > 0.25/0.5 for reactor/port HX cooling channels!
   fluid_cells[ci] = fc;
+}
+
+@compute @workgroup_size(64)
+fn sync_solid_to_fvm(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let ci = gid.x;
+  let cell_count = u32(gp.misc.w);
+  if (ci >= cell_count) { return; }
+
+  let nx = fgrid.dims.x;
+  let ny = fgrid.dims.y;
+  let ix = ci % nx;
+  let iy = (ci / nx) % ny;
+  let iz = ci / (nx * ny);
+  let cell_sz = max(0.05, gp.domain_min.w);
+  let cmin = fgrid.origin_dt.xyz + vec3<f32>(f32(ix), f32(iy), f32(iz)) * fgrid.spacing_g.xyz;
+
+  var open_count = 0.0;
+  for (var sz = 0u; sz < 2u; sz = sz + 1u) {
+    for (var sy = 0u; sy < 2u; sy = sy + 1u) {
+      for (var sx = 0u; sx < 2u; sx = sx + 1u) {
+        let f_off = vec3<f32>(select(0.25, 0.75, sx == 1u), select(0.25, 0.75, sy == 1u), select(0.25, 0.75, sz == 1u));
+        let wp = cmin + f_off * fgrid.spacing_g.xyz;
+        let rel = (wp - gp.domain_min.xyz) / cell_sz;
+        if (!is_cell_solid(i32(floor(rel.x)), i32(floor(rel.y)), i32(floor(rel.z)))) {
+          open_count = open_count + 1.0;
+        }
+      }
+    }
+  }
+  var fc = fluid_cells[ci];
+  fc.prim.w = open_count * 0.125;
+  fluid_cells[ci] = fc;
+}
+
+@compute @workgroup_size(16)
+fn sample_fvm_probes(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let pi = gid.x;
+  if (pi >= 16u) { return; }
+  let p = probe_pos[pi];
+  if (p.w < 0.5) {
+    probe_out[pi * 2u + 0u] = vec4<f32>(fgrid.mode_p.y, fgrid.mode_p.z, 0.0, 0.0);
+    probe_out[pi * 2u + 1u] = vec4<f32>(0.0, 0.0, 1.0, 0.0);
+    return;
+  }
+  let nx = i32(fgrid.dims.x);
+  let ny = i32(fgrid.dims.y);
+  let nz = i32(fgrid.dims.z);
+  let cpos = (p.xyz - fgrid.origin_dt.xyz) / max(vec3<f32>(1.0e-4), fgrid.spacing_g.xyz);
+  let ix = u32(clamp(i32(floor(cpos.x)), 0, nx - 1));
+  let iy = u32(clamp(i32(floor(cpos.y)), 0, ny - 1));
+  let iz = u32(clamp(i32(floor(cpos.z)), 0, nz - 1));
+  let ci = (iz * u32(ny) + iy) * u32(nx) + ix;
+  let fc = fluid_cells[ci];
+  let rho = max(0.05, fc.cons0.x);
+  let vel = fc.cons0.yzw / rho;
+  let over_p = fc.prim.x - fgrid.mode_p.y;
+  probe_out[pi * 2u + 0u] = vec4<f32>(fc.prim.x, fc.prim.y, vel.x, vel.y);
+  probe_out[pi * 2u + 1u] = vec4<f32>(vel.z, max(0.0, fc.cons1.y), fc.prim.w, over_p);
 }
 `;
 
@@ -351,7 +412,7 @@ export function createUlgGamePhysicsWorld(device, {
     }
   }
 
-  // Solid voxel occupancy buffer for MPM <-> destructible world collisions
+  // Solid voxel occupancy buffer for MPM <-> destructible world collisions AND FVM wall porosity
   const [ox, oy, oz] = occGridDims;
   const occCount = Math.max(1, ox * oy * oz);
   const solidOccData = new Uint32Array(occCount);
@@ -367,6 +428,24 @@ export function createUlgGamePhysicsWorld(device, {
     usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST
   });
 
+  // Live FVM entity probe buffers (up to MAX_FLUID_PROBES = 16 world positions)
+  const probePosData = new Float32Array(MAX_FLUID_PROBES * 4);
+  const probePosBuf = device.createBuffer({
+    label: `${label}-probe-pos`,
+    size: MAX_FLUID_PROBES * 16,
+    usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST
+  });
+  const probeOutBuf = device.createBuffer({
+    label: `${label}-probe-out`,
+    size: MAX_FLUID_PROBES * 32,
+    usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_SRC
+  });
+  const probeReadBuf = device.createBuffer({
+    label: `${label}-probe-read`,
+    size: MAX_FLUID_PROBES * 32,
+    usage: GPU_BUFFER_USAGE.MAP_READ | GPU_BUFFER_USAGE.COPY_DST
+  });
+
   const shaderMod = device.createShaderModule({
     label: `${label}-collide-blast`,
     code: ULG_GAME_COLLIDE_AND_BLAST_WGSL
@@ -379,7 +458,9 @@ export function createUlgGamePhysicsWorld(device, {
       { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
       { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
       { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-      { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } }
+      { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+      { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+      { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }
     ]
   });
   const pLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
@@ -393,6 +474,16 @@ export function createUlgGamePhysicsWorld(device, {
     layout: pLayout,
     compute: { module: shaderMod, entryPoint: 'blast_fluid' }
   });
+  const syncSolidToFvmPipe = device.createComputePipeline({
+    label: `${label}-sync-solid-fvm-pipe`,
+    layout: pLayout,
+    compute: { module: shaderMod, entryPoint: 'sync_solid_to_fvm' }
+  });
+  const sampleProbesPipe = device.createComputePipeline({
+    label: `${label}-sample-probes-pipe`,
+    layout: pLayout,
+    compute: { module: shaderMod, entryPoint: 'sample_fvm_probes' }
+  });
 
   const makeBg = (ping) => device.createBindGroup({
     layout: bgl,
@@ -403,7 +494,9 @@ export function createUlgGamePhysicsWorld(device, {
       { binding: 3, resource: { buffer: world.mpmParticlesBuf } },
       { binding: 4, resource: { buffer: world.mpmMetaBuf } },
       { binding: 5, resource: { buffer: ping === 0 ? world.fluidBufA : world.fluidBufB } },
-      { binding: 6, resource: { buffer: world.gridHeaderBuf } }
+      { binding: 6, resource: { buffer: world.gridHeaderBuf } },
+      { binding: 7, resource: { buffer: probePosBuf } },
+      { binding: 8, resource: { buffer: probeOutBuf } }
     ]
   });
   const bgA = makeBg(0);
@@ -528,11 +621,26 @@ export function createUlgGamePhysicsWorld(device, {
     });
   }
 
+  let solidOccDirty = false;
+  let hasSolidUpload = false;
+  let probeCount = 0;
+  let probeReadPending = false;
+  let lastFluidProbes = Array.from({ length: MAX_FLUID_PROBES }, () => ({
+    pressurePa: 101325.0,
+    tempK: ambientTempK,
+    vel: [0, 0, 0],
+    smoke: 0,
+    openFrac: 1.0,
+    overpressurePa: 0
+  }));
+
   function uploadSolidOccupancy(u32Array) {
     if (disposed || !u32Array) return;
     const n = Math.min(solidOccData.length, u32Array.length);
     solidOccData.set(u32Array.subarray(0, n));
     device.queue.writeBuffer(solidOccBuf, 0, solidOccData);
+    hasSolidUpload = true;
+    solidOccDirty = true;
   }
 
   function updateSolidCell(ix, iy, iz, packedVal) {
@@ -541,6 +649,29 @@ export function createUlgGamePhysicsWorld(device, {
     const idx = (iz * oy + iy) * ox + ix;
     solidOccData[idx] = packedVal >>> 0;
     device.queue.writeBuffer(solidOccBuf, idx * 4, solidOccData, idx, 1);
+    hasSolidUpload = true;
+    solidOccDirty = true;
+  }
+
+  function setFluidProbes(positions = []) {
+    if (disposed) return;
+    const list = Array.isArray(positions) ? positions : [];
+    probeCount = Math.min(MAX_FLUID_PROBES, list.length);
+    for (let i = 0; i < MAX_FLUID_PROBES; i += 1) {
+      const o = i * 4;
+      if (i < probeCount && list[i]) {
+        probePosData[o + 0] = Number(list[i][0]) || 0;
+        probePosData[o + 1] = Number(list[i][1]) || 0;
+        probePosData[o + 2] = Number(list[i][2]) || 0;
+        probePosData[o + 3] = 1.0;
+      } else {
+        probePosData[o + 0] = 0;
+        probePosData[o + 1] = 0;
+        probePosData[o + 2] = 0;
+        probePosData[o + 3] = 0.0;
+      }
+    }
+    device.queue.writeBuffer(probePosBuf, 0, probePosData);
   }
 
   function clearParticles() {
@@ -555,6 +686,7 @@ export function createUlgGamePhysicsWorld(device, {
     device.queue.writeBuffer(world.mpmHeaderBuf, 0, new Uint32Array([0, mpmCapacity >>> 0, 0, 0]));
     device.queue.writeBuffer(world.fluidBufA, 0, fluidCellsInit);
     device.queue.writeBuffer(world.fluidBufB, 0, fluidCellsInit);
+    if (hasSolidUpload) solidOccDirty = true;
   }
 
   let stepCount = 0;
@@ -569,114 +701,213 @@ export function createUlgGamePhysicsWorld(device, {
   let peakFvmTempK = ambientTempK;
   let peakFvmPressurePa = 101325.0;
 
+  // Canonical ULG2 Schroeder SS-epoch Law-DAG scheduler
+  const lawGraph = createUnifiedLawGraph(world, { label: `${label}-law-dag` });
+  let curBlast = null;
+  let curWantProbeRead = false;
+
+  const couplingOp = {
+    id: 'game-solid-world-coupling',
+    after: [],
+    spatialAuthority: LAW_SPATIAL_AUTHORITIES.CANONICAL_SS_EPOCH,
+    reads: ['solid-occ', 'fluid-state', 'mpm-particles'],
+    writes: ['fluid-state', 'mpm-particles', 'fluid-probes'],
+    isActive: () => true,
+    prepareStep(_w, clampedDt) {
+      paramsU32[0] = ox >>> 0;
+      paramsU32[1] = oy >>> 0;
+      paramsU32[2] = oz >>> 0;
+      paramsU32[3] = mpmCapacity >>> 0;
+
+      paramsF32[0] = curMinM[0];
+      paramsF32[1] = curMinM[1];
+      paramsF32[2] = curMinM[2];
+      paramsF32[3] = curOccCellSizeM;
+
+      paramsF32[4] = curMaxM[0];
+      paramsF32[5] = curMaxM[1];
+      paramsF32[6] = curMaxM[2];
+      paramsF32[7] = clampedDt;
+
+      if (curBlast) {
+        paramsF32[8] = curBlast.posM[0];
+        paramsF32[9] = curBlast.posM[1];
+        paramsF32[10] = curBlast.posM[2];
+        paramsF32[11] = curBlast.radiusM;
+        paramsF32[12] = curBlast.energyJ;
+        paramsF32[13] = curBlast.peakPressurePa;
+        paramsF32[14] = curBlast.heatJ;
+        paramsF32[15] = 1.0;
+      } else {
+        paramsF32[8] = 0; paramsF32[9] = 0; paramsF32[10] = 0; paramsF32[11] = 0;
+        paramsF32[12] = 0; paramsF32[13] = 0; paramsF32[14] = 0; paramsF32[15] = 0;
+      }
+      paramsF32[16] = 0.25; // restitution
+      paramsF32[17] = 0.35; // friction
+      paramsF32[18] = curBlast ? curBlast.impulseScale : 0.0025;
+      paramsF32[19] = world.grid.cellCount;
+      device.queue.writeBuffer(paramsBuf, 0, paramsAb);
+    },
+    encodeStep(encoder, w) {
+      const cPass = encoder.beginComputePass({ label: `${label}-collide-blast` });
+      const bg = w.fluidPing === 0 ? bgA : bgB;
+      const cellWg = Math.max(1, Math.ceil(w.grid.cellCount / 64));
+
+      // Keep both ping-pong fluid buffers' wall porosity (`prim.w`) synced with destructible solid occupancy
+      if (solidOccDirty && hasSolidUpload) {
+        cPass.setPipeline(syncSolidToFvmPipe);
+        cPass.setBindGroup(0, bgA);
+        cPass.dispatchWorkgroups(cellWg);
+        cPass.setBindGroup(0, bgB);
+        cPass.dispatchWorkgroups(cellWg);
+        solidOccDirty = false;
+      }
+      if (curBlast) {
+        cPass.setPipeline(blastFluidPipe);
+        cPass.setBindGroup(0, bg);
+        cPass.dispatchWorkgroups(cellWg);
+      }
+      if (totalSpawned > 0) {
+        cPass.setPipeline(collideBlastPipe);
+        cPass.setBindGroup(0, bg);
+        cPass.dispatchWorkgroups(Math.max(1, Math.ceil(mpmCapacity / 64)));
+      }
+      const doProbes = curWantProbeRead && probeCount > 0 && !probeReadPending && probeReadBuf.mapState === 'unmapped';
+      if (doProbes) {
+        cPass.setPipeline(sampleProbesPipe);
+        cPass.setBindGroup(0, bg);
+        cPass.dispatchWorkgroups(1);
+      }
+      cPass.end();
+
+      if (doProbes) {
+        encoder.copyBufferToBuffer(probeOutBuf, 0, probeReadBuf, 0, MAX_FLUID_PROBES * 32);
+        probeReadPending = true;
+        return async () => {
+          try {
+            await probeReadBuf.mapAsync(GPUMapMode.READ);
+            const raw = probeReadBuf.getMappedRange().slice(0);
+            probeReadBuf.unmap();
+            const f = new Float32Array(raw);
+            for (let i = 0; i < MAX_FLUID_PROBES; i += 1) {
+              const o = i * 8;
+              lastFluidProbes[i] = {
+                pressurePa: f[o + 0],
+                tempK: f[o + 1],
+                vel: [f[o + 2], f[o + 3], f[o + 4]],
+                smoke: f[o + 5],
+                openFrac: f[o + 6],
+                overpressurePa: f[o + 7]
+              };
+            }
+          } catch {}
+          finally { probeReadPending = false; }
+          return lastFluidProbes;
+        };
+      }
+      return null;
+    },
+    getTelemetry: () => ({ probeCount, solidWallCoupled: hasSolidUpload })
+  };
+
+  lawGraph.registerOperator(couplingOp);
+  lawGraph.registerOperator({
+    ...mpmOp,
+    after: ['game-solid-world-coupling'],
+    isActive: () => totalSpawned > 0,
+    encodeStep(encoder, w, dtS, opts) {
+      const fn = mpmOp.encodeStep(encoder, w, dtS, opts);
+      if (fn) {
+        mpmReadPending = true;
+        return async () => {
+          try {
+            const tel = await fn();
+            if (tel) lastMpmTel = tel;
+            return tel;
+          } finally {
+            mpmReadPending = false;
+          }
+        };
+      }
+      return null;
+    }
+  });
+  lawGraph.registerOperator({
+    ...fvmOp,
+    after: ['game-solid-world-coupling'],
+    isActive: () => Boolean(world.hasFluid),
+    encodeStep(encoder, w, dtS, opts) {
+      const fn = fvmOp.encodeStep(encoder, w, dtS, opts);
+      if (fn) {
+        fvmReadPending = true;
+        if (forceNextFvmRead) forceNextFvmRead = false;
+        return async () => {
+          try {
+            const tel = await fn();
+            if (tel) {
+              lastFvmTel = tel;
+              if (tel.maxTempK > peakFvmTempK) peakFvmTempK = tel.maxTempK;
+              if (tel.maxPressurePa > peakFvmPressurePa) peakFvmPressurePa = tel.maxPressurePa;
+            }
+            return tel;
+          } finally {
+            fvmReadPending = false;
+          }
+        };
+      }
+      return null;
+    }
+  });
+  if (chemOp) {
+    lawGraph.registerOperator({
+      ...chemOp,
+      after: ['game-solid-world-coupling'],
+      isActive: () => totalSpawned > 0,
+      encodeStep(encoder, w, dtS, opts) {
+        const fn = chemOp.encodeStep(encoder, w, dtS, opts);
+        if (fn) {
+          chemReadPending = true;
+          return async () => {
+            try {
+              const tel = await fn();
+              if (tel) lastChemTel = tel;
+              return tel;
+            } finally {
+              chemReadPending = false;
+            }
+          };
+        }
+        return null;
+      }
+    });
+  }
+
   function step(dtS = 1 / 60, { readTelemetry = false } = {}) {
     if (disposed) return;
     const clampedDt = Math.max(1e-4, Math.min(0.033, Number(dtS) || 1 / 60));
-    const blast = pendingBlasts.length > 0 ? pendingBlasts.shift() : null;
-    if (blast) totalBlastsInjected += 1;
-
-    paramsU32[0] = ox >>> 0;
-    paramsU32[1] = oy >>> 0;
-    paramsU32[2] = oz >>> 0;
-    paramsU32[3] = mpmCapacity >>> 0;
-
-    paramsF32[0] = curMinM[0];
-    paramsF32[1] = curMinM[1];
-    paramsF32[2] = curMinM[2];
-    paramsF32[3] = curOccCellSizeM;
-
-    paramsF32[4] = curMaxM[0];
-    paramsF32[5] = curMaxM[1];
-    paramsF32[6] = curMaxM[2];
-    paramsF32[7] = clampedDt;
-
-    if (blast) {
-      paramsF32[8] = blast.posM[0];
-      paramsF32[9] = blast.posM[1];
-      paramsF32[10] = blast.posM[2];
-      paramsF32[11] = blast.radiusM;
-      paramsF32[12] = blast.energyJ;
-      paramsF32[13] = blast.peakPressurePa;
-      paramsF32[14] = blast.heatJ;
-      paramsF32[15] = 1.0;
-    } else {
-      paramsF32[8] = 0; paramsF32[9] = 0; paramsF32[10] = 0; paramsF32[11] = 0;
-      paramsF32[12] = 0; paramsF32[13] = 0; paramsF32[14] = 0; paramsF32[15] = 0;
+    curBlast = pendingBlasts.length > 0 ? pendingBlasts.shift() : null;
+    if (curBlast) {
+      totalBlastsInjected += 1;
+      forceNextFvmRead = true;
     }
-    paramsF32[16] = 0.25; // restitution
-    paramsF32[17] = 0.35; // friction
-    paramsF32[18] = blast ? blast.impulseScale : 0.0025;
-    paramsF32[19] = world.grid.cellCount;
-    device.queue.writeBuffer(paramsBuf, 0, paramsAb);
-
     const doReadMpm = readTelemetry && !mpmReadPending;
-    const doReadFvm = readTelemetry && !fvmReadPending;
+    const wantFvmRead = (readTelemetry || forceNextFvmRead) && !fvmReadPending;
     const doReadChem = Boolean(chemOp && readTelemetry && !chemReadPending);
+    curWantProbeRead = readTelemetry || Boolean(curBlast);
 
-    // Prepare all ULG2 operators
-    world.writeGridHeader(clampedDt, world.simTimeS);
-    mpmOp.prepareStep(world, clampedDt);
-    fvmOp.prepareStep(world, clampedDt);
-    if (chemOp) chemOp.prepareStep(world, clampedDt);
+    const operatorParams = {
+      [mpmOp.id]: { readTelemetry: doReadMpm },
+      [fvmOp.id]: { readTelemetry: wantFvmRead }
+    };
+    if (chemOp) operatorParams[chemOp.id] = { readTelemetry: doReadChem };
 
-    const encoder = device.createCommandEncoder({ label: `${label}-step-${stepCount}` });
-
-    // 1. Blast fluid + MPM collide/blast pass
-    const cPass = encoder.beginComputePass({ label: `${label}-collide-blast` });
-    const bg = world.fluidPing === 0 ? bgA : bgB;
-    if (blast) {
-      cPass.setPipeline(blastFluidPipe);
-      cPass.setBindGroup(0, bg);
-      cPass.dispatchWorkgroups(Math.max(1, Math.ceil(world.grid.cellCount / 64)));
-    }
-    if (totalSpawned > 0) {
-      cPass.setPipeline(collideBlastPipe);
-      cPass.setBindGroup(0, bg);
-      cPass.dispatchWorkgroups(Math.max(1, Math.ceil(mpmCapacity / 64)));
-    }
-    cPass.end();
-
-    // 2. Canonical ULG2 MLS-MPM continuum operator (only when particles exist!)
-    let mpmDone = null;
-    if (totalSpawned > 0) {
-      mpmDone = mpmOp.encodeStep(encoder, world, clampedDt, { readTelemetry: doReadMpm });
-    }
-
-    // 3. Canonical ULG2 Compressible Multiphase FVM operator
-    // Always read FVM telemetry right after a blast (or retry next free step if a readback is already in flight)
-    if (blast) forceNextFvmRead = true;
-    const wantFvmRead = (doReadFvm || forceNextFvmRead) && !fvmReadPending;
-    const fvmDone = fvmOp.encodeStep(encoder, world, clampedDt, { readTelemetry: wantFvmRead });
-    if (fvmDone && forceNextFvmRead) forceNextFvmRead = false;
-
-    // 4. Canonical ULG2 Gate 2 Chemistry operator
-    let chemDone = null;
-    if (chemOp && totalSpawned > 0) {
-      chemDone = chemOp.encodeStep(encoder, world, clampedDt, { readTelemetry: doReadChem });
-    }
-
-    device.queue.submit([encoder.finish()]);
-    world.advanceClock(clampedDt);
+    // Executes synchronously through device.queue.submit([encoder.finish()]) inside ONE command buffer;
+    // any GPU telemetry/probe readbacks resolve cleanly on the returned promise.
+    void lawGraph.executeStep(clampedDt, {
+      readTelemetry: doReadMpm || wantFvmRead || doReadChem || curWantProbeRead,
+      operatorParams
+    }).catch(() => {});
     stepCount += 1;
-
-    if (mpmDone) {
-      mpmReadPending = true;
-      mpmDone().then((tel) => { if (tel) lastMpmTel = tel; }).catch(() => {}).finally(() => { mpmReadPending = false; });
-    }
-    if (fvmDone) {
-      fvmReadPending = true;
-      fvmDone().then((tel) => {
-        if (tel) {
-          lastFvmTel = tel;
-          if (tel.maxTempK > peakFvmTempK) peakFvmTempK = tel.maxTempK;
-          if (tel.maxPressurePa > peakFvmPressurePa) peakFvmPressurePa = tel.maxPressurePa;
-        }
-      }).catch(() => {}).finally(() => { fvmReadPending = false; });
-    }
-    if (chemDone) {
-      chemReadPending = true;
-      chemDone().then((tel) => { if (tel) lastChemTel = tel; }).catch(() => {}).finally(() => { chemReadPending = false; });
-    }
   }
 
   function getTelemetry() {
@@ -686,6 +917,11 @@ export function createUlgGamePhysicsWorld(device, {
       totalSpawned,
       activeEstimate: Math.min(mpmCapacity, totalSpawned),
       totalBlastsInjected,
+      solidWallCoupled: hasSolidUpload,
+      lawGraph: {
+        order: lawGraph.getTopologicalOrder(),
+        ...lawGraph.getStats()
+      },
       mpm: { ...lastMpmTel },
       fvm: { ...lastFvmTel, peakTempK: peakFvmTempK, peakPressurePa: peakFvmPressurePa },
       chem: { ...lastChemTel }
@@ -695,11 +931,12 @@ export function createUlgGamePhysicsWorld(device, {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    try { mpmOp.dispose(); } catch {}
-    try { fvmOp.dispose(); } catch {}
-    try { chemOp?.dispose?.(); } catch {}
+    try { lawGraph.dispose(); } catch {}
     try { solidOccBuf.destroy(); } catch {}
     try { paramsBuf.destroy(); } catch {}
+    try { probePosBuf.destroy(); } catch {}
+    try { probeOutBuf.destroy(); } catch {}
+    try { probeReadBuf.destroy(); } catch {}
     try { world.dispose(); } catch {}
   }
 
@@ -709,6 +946,7 @@ export function createUlgGamePhysicsWorld(device, {
   return {
     world,
     materialBank,
+    lawGraph,
     mpmOp,
     fvmOp,
     chemOp,
@@ -722,11 +960,14 @@ export function createUlgGamePhysicsWorld(device, {
       curOccCellSizeM = nextCellSizeM;
       world.adaptMpmDomain(nextMin, nextMax);
       world.recenterGridOrigin(nextMin, nextMax);
+      if (hasSolidUpload) solidOccDirty = true;
     },
     spawnMpmCluster,
     injectBlastAndThermal,
     uploadSolidOccupancy,
     updateSolidCell,
+    setFluidProbes,
+    getFluidProbes: () => lastFluidProbes.slice(0, probeCount),
     clearParticles,
     step,
     getTelemetry,

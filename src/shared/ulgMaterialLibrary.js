@@ -8,6 +8,7 @@
 import {
   WORKSHOP_MATERIAL_CATALOG,
   buildWorkshopMaterialGpuBank,
+  deriveCombustionEnthalpyJKg,
   packWorkshopMaterialsAsUnifiedMatRows,
   resolveWorkshopMaterial
 } from '@ulg/src/runtime/unified/workshopMaterialPhysics.js';
@@ -15,6 +16,9 @@ import {
   resolveAtlasCompoundOpticalClosure,
   resolveSolventIor
 } from '@ulg/src/runtime/material/materialPbrOpticsBridge.js';
+import {
+  discoverReactionCandidates
+} from '@ulg/src/runtime/chemistry/reactionCandidates.js';
 
 export const QUAKE_MATERIALS = Object.freeze([
   'KAlSi3O8',     // 0: Granite stone walls/arches
@@ -32,7 +36,10 @@ export const QUAKE_MATERIALS = Object.freeze([
   'C',            // 12: Carbon / graphite / soot
   'W',            // 13: Tungsten heavy armor / outer hull
   'Pb',           // 14: Lead shielding / ammo casings
-  'Al'            // 15: Aluminum tech panels
+  'Al',           // 15: Aluminum tech panels
+  'Ti',           // 16: Titanium reinforced frames
+  'Ag',           // 17: Silver conductive relays
+  'C8H18'         // 18: Hydrocarbon fuel drums
 ]);
 
 export const VOXELCRAFT_MATERIALS = Object.freeze([
@@ -55,7 +62,13 @@ export const VOXELCRAFT_MATERIALS = Object.freeze([
   'W',            // 17: Tungsten bedrock
   'Na',           // 18: Reactive sodium
   'NaCl',         // 19: Halite salt crystal
-  'Al2O3'         // 20: Alumina ceramic
+  'Al2O3',        // 20: Alumina ceramic
+  'Ti',           // 21: Titanium alloy ore/metal
+  'Ag',           // 22: Silver metal
+  'Zn',           // 23: Zinc metal
+  'SiC',          // 24: Silicon carbide refractory/tool
+  'MgO',          // 25: Magnesia brick
+  'C8H18'         // 26: Refined hydrocarbon fuel
 ]);
 
 export const FORTRESS_MATERIALS = Object.freeze([
@@ -74,7 +87,11 @@ export const FORTRESS_MATERIALS = Object.freeze([
   'SiO2',         // 13: Silica sand / quartz glass / obsidian
   'Al2O3',        // 14: Alumina refractory brick (forge hearth)
   'W',            // 15: Tungsten deep bedrock
-  'Na'            // 16: Reactive alkali deposit
+  'Na',           // 16: Reactive alkali deposit
+  'Ti',           // 17: Titanium deep seam
+  'Ag',           // 18: Silver vein
+  'Zn',           // 19: Zinc seam (brass alloying)
+  'SiC'           // 20: Silicon carbide masterwork masonry
 ]);
 
 function clamp(v, lo, hi) {
@@ -254,4 +271,84 @@ export function computeFractureToughnessScale(matRow) {
   return Math.max(100, uYield * plasticWorkFactor);
 }
 
-export { resolveWorkshopMaterial };
+/**
+ * Query real ULG2 symbolic reaction candidates between two material formulas/keys.
+ * Returns normalized reaction descriptors without throwing on non-reactive pairs.
+ */
+export function queryMaterialReactions(keyA, keyB, options = {}) {
+  if (!keyA || !keyB || keyA === keyB) return [];
+  try {
+    const fA = resolveWorkshopMaterial(keyA)?.formula || String(keyA);
+    const fB = resolveWorkshopMaterial(keyB)?.formula || String(keyB);
+    const res = discoverReactionCandidates(fA, fB, options);
+    const list = Array.isArray(res?.candidates) ? res.candidates : [];
+    return list.map((c) => {
+      const hEq = Number(c?.energetics?.reactionEnthalpyJPerBalancedEquation);
+      const hKg = Number(c?.energetics?.specificEnthalpyJPerKgProduct);
+      const gasProducts = (Array.isArray(c?.products) ? c.products : [])
+        .filter((p) => ['H2', 'CO2', 'CO', 'H2O', 'SO2', 'NH3', 'O2'].includes(p.formula))
+        .map((p) => p.formula);
+      const solidProducts = (Array.isArray(c?.products) ? c.products : [])
+        .filter((p) => !gasProducts.includes(p.formula))
+        .map((p) => p.formula);
+      return {
+        equation: c.equation || `${fA} + ${fB}`,
+        familyId: c.familyId || 'unknown',
+        enthalpyJKg: Number.isFinite(hKg) ? Math.abs(hKg) : 0,
+        isExothermic: Number.isFinite(hEq) ? hEq < 0 : (Number.isFinite(hKg) ? hKg < 0 : false),
+        productFormula: c.productFormula || solidProducts[0] || gasProducts[0] || null,
+        gasProducts,
+        solidProducts,
+        activationK: c.familyId === 'active-metal-water-hydroxide' ? 280 : (c.familyId === 'metal-oxide-redox-displacement' ? 1150 : 620)
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Derive physical mining/cutting efficiency multiplier and wear rate strictly from
+ * ULG Gate 1-2 `yieldSigma`, `kVol`, `gShear`, and `tMelt`.
+ */
+export function computeToolEfficiency(toolMatInfo, targetMatInfo) {
+  const toolSig = Math.max(1e5, Number(toolMatInfo?.yieldSigma) || 1e7);
+  const tgtSig = Math.max(1e5, Number(targetMatInfo?.yieldSigma) || 5e6);
+  const toolHard = toolSig * Math.pow(Math.max(1e8, Number(toolMatInfo?.kVol) || 1e10) / 1e10, 0.35);
+  const tgtHard = tgtSig * Math.pow(Math.max(1e8, Number(targetMatInfo?.kVol) || 1e10) / 1e10, 0.35);
+  const ratio = toolHard / Math.max(1e4, tgtHard);
+  const speedMultiplier = clamp(Math.pow(ratio, 0.42), 0.2, 6.0);
+  const wearPerStrike = clamp(0.015 / Math.pow(ratio, 0.65), 0.001, 0.25);
+  const canHarvest = ratio >= 0.14 || (toolMatInfo?.metallic || 0) > 0.5 || tgtSig < 4e7;
+  return {
+    speedMultiplier,
+    wearPerStrike,
+    canHarvest,
+    hardnessRatio: ratio
+  };
+}
+
+/**
+ * Derive electrical conduction class from ULG2 `sigmaE` (S/m) and aqueous H2O electrolyte state.
+ */
+export function computeElectricalConductivityClass(matInfo) {
+  const sigma = Math.max(0, Number(matInfo?.sigmaE) || 0);
+  const key = String(matInfo?.key || '');
+  if (sigma >= 1e5 || (matInfo?.metallic || 0) > 0.55) {
+    return { kind: 'conductor', sigmaE: Math.max(sigma, 1e6), arcMultiplier: 2.2 };
+  }
+  if (key === 'H2O' || key === 'NaCl' || sigma >= 0.05) {
+    return { kind: 'electrolyte', sigmaE: Math.max(sigma, 0.5), arcMultiplier: 1.6 };
+  }
+  return { kind: 'insulator', sigmaE: sigma, arcMultiplier: 0.25 };
+}
+
+export function resolveDynamicMaterial(formulaOrKey) {
+  try {
+    return resolveWorkshopMaterial(formulaOrKey);
+  } catch {
+    return null;
+  }
+}
+
+export { resolveWorkshopMaterial, deriveCombustionEnthalpyJKg };

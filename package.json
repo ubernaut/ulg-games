@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5178",
     "build": "vite build",
-    "build:pages": "vite build --outDir docs --emptyOutDir && rm -rf docs/quake-assets/*.pak docs/quake-assets/maps && touch docs/.nojekyll",
+    "build:pages": "vite build --outDir docs --emptyOutDir && rm -rf docs/quake-assets/*.pak docs/quake-assets/maps && mkdir -p docs/wllama-assets/esm/wasm && cp /home/cos/projects/peercompute/node_modules/@wllama/wllama/esm/wasm/wllama.wasm docs/wllama-assets/esm/wasm/wllama.wasm && touch docs/.nojekyll",
     "test": "node --import ./tests/node-alias-loader.mjs --test tests/unit/*.test.mjs",
     "test:e2e": "playwright test --config tests/playwright.config.mjs"
   },
