@@ -1,10 +1,12 @@
 // ULG-Quake Entry Point (`src/quake/main.js`)
 //
 // Ports `mrdoob/three-quake` to ULG2:
-//   - Real Gate 1-2 PBR materials on every BSP wall, liquid, and entity
-//   - PMREM RoomEnvironment + hemisphere/directional lighting for true Fe/Cu/Au reflections
+//   - Real Gate 1-2 PBR materials on every BSP wall, liquid, prop, and entity
 //   - Destructible terrain carving live Quake BSP collision (`world.js` & `pmove.js`)
-//   - Live ULG2 WebGPU overlay (MLS-MPM debris/shrapnel + FVM blast/fire/steam + Gate 2 chemistry)
+//   - Live ULG2 LawGraph WebGPU overlay (faceted MLS-MPM debris, solid-wall FVM blasts,
+//     Gate 2 chemistry, Thunderbolt chain plasma arcs, and EM-spectrum visor)
+//   - Interactive destructible ULG2 props (`C8H18` fuel drums, `Na` canisters, `C10H14O5` crates)
+//   - Seamless Slipgate Test Chamber fallback when shareware `pak0.pak` is absent (e.g. GH Pages)
 
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -19,6 +21,7 @@ import { scene, camera } from './engine/gl_rmain.js';
 import { r_origin, vpn, vup } from './engine/render.js';
 import { renderer } from './engine/vid.js';
 import { Draw_CachePicFromPNG } from './engine/gl_draw.js';
+import { mountTouchControls } from '../shared/touchControls.js';
 import {
   createQuakeDestructionManager,
   setActiveQuakeDestruction
@@ -28,6 +31,8 @@ import {
   QUAKE_OCC_DIMS,
   createQuakeUlgOverlay
 } from './ulgQuakeOverlay.js';
+import { createQuakePropsManager } from './ulgQuakeProps.js';
+import { createFallbackSlipgateArena } from './ulgQuakeFallbackArena.js';
 
 const parms = {
   basedir: '.',
@@ -35,9 +40,17 @@ const parms = {
   argv: []
 };
 
+const VISOR_ORDER = ['vis', 'ir', 'uv', 'xray', 'radio'];
+const VISOR_CSS = {
+  vis: 'none',
+  ir: 'contrast(1.35) saturate(1.8) hue-rotate(-32deg) brightness(0.92)',
+  uv: 'contrast(1.35) saturate(1.9) hue-rotate(175deg) brightness(0.95)',
+  xray: 'grayscale(1) contrast(1.65) invert(0.85) brightness(0.9)',
+  radio: 'sepia(0.8) hue-rotate(155deg) saturate(2.1) contrast(1.25)'
+};
+
 function installPbrLighting(targetScene, targetRenderer) {
   if (!targetScene || !targetRenderer) return;
-  // Use warm dark background behind carved voids instead of harsh flat black, and moderate PMREM intensity
   targetScene.background = new THREE.Color(0x161210);
   try {
     const pmrem = new THREE.PMREMGenerator(targetRenderer);
@@ -65,6 +78,7 @@ async function main() {
   const matReadout = document.getElementById('mat-readout');
   const physReadout = document.getElementById('phys-readout');
   const mapSelect = document.getElementById('map-select');
+  const visorBtn = document.getElementById('btn-visor');
 
   const setProgress = (value) => {
     if (loadingProgress) loadingProgress.style.width = `${Math.round(value * 100)}%`;
@@ -73,23 +87,27 @@ async function main() {
   const state = {
     ready: false,
     webgpuReady: false,
+    fallbackMode: false,
     mapName: 'e1m1',
+    visorPreset: 'vis',
     uncapturedErrors: [],
     destructionStats: null,
     physicsTelemetry: null,
+    propsStats: null,
     crosshairMaterial: null,
+    fvmKnockbackEvents: 0,
     fps: 0,
     frames: 0,
     triggerTestBlast: null,
+    triggerLightningArc: null,
+    spawnProps: null,
+    setVisor: null,
     giveArsenal: null,
     resetTerrain: null
   };
   window.__ULG_QUAKE__ = state;
 
   try {
-    Sys_Init();
-    COM_InitArgv(parms.argv);
-
     const destruction = createQuakeDestructionManager({
       worldOriginOffsetQ: [0, 0, 0],
       occGridDims: QUAKE_OCC_DIMS,
@@ -98,34 +116,19 @@ async function main() {
     });
     setActiveQuakeDestruction(destruction);
 
-    COM_SetLooseFileBasePath('/quake-assets/');
-    Sys_Printf('Loading /quake-assets/pak0.pak...\n');
-    const pak0 = await COM_FetchPak('/quake-assets/pak0.pak', '/quake-assets/pak0.pak', setProgress);
-    if (pak0) {
-      COM_AddPack(pak0);
-    } else {
-      throw new Error('Failed to load /quake-assets/pak0.pak');
-    }
-
-    if (typeof COM_PreloadMaps === 'function') {
-      try {
-        await COM_PreloadMaps(['spinev2', 'rapture1'], '/quake-assets/maps/');
-      } catch (err) {
-        console.warn('[ulg-quake] Optional DM map preload skipped:', err?.message || err);
-      }
-    }
-
-    if (loadingLabel) loadingLabel.textContent = 'Starting Quake engine & WebGPU multiphysics...';
-    await Host_Init(parms);
-    installPbrLighting(scene, renderer);
-
+    // Try loading full shareware pak0.pak (relative path works on localhost, Tailscale, and hosted copies)
+    let pak0 = null;
     try {
-      await Draw_CachePicFromPNG('gfx/mainmenu_ext.lmp', '/quake-assets/mainmenu.png');
+      Sys_Init();
+      COM_InitArgv(parms.argv);
+      COM_SetLooseFileBasePath('./quake-assets/');
+      Sys_Printf('Loading ./quake-assets/pak0.pak...\n');
+      pak0 = await COM_FetchPak('./quake-assets/pak0.pak', './quake-assets/pak0.pak', setProgress);
     } catch {
-      // Optional menu graphic
+      pak0 = null;
     }
 
-    // Attach ULG2 live WebGPU multiphysics overlay
+    // Attach ULG2 live WebGPU multiphysics overlay before branching into full Quake or fallback arena
     let overlay = null;
     try {
       overlay = await createQuakeUlgOverlay({ destructionManager: destruction });
@@ -135,7 +138,179 @@ async function main() {
       state.uncapturedErrors.push(`WebGPU init: ${err?.message || err}`);
     }
 
-    // Parse URL map parameter (defaults to e1m1 so users jump straight into playable 3D level!)
+    let propsManager = null;
+    let activeWebGlCanvas = null;
+
+    const setVisor = (presetKey) => {
+      const k = VISOR_ORDER.includes(presetKey) ? presetKey : 'vis';
+      state.visorPreset = k;
+      overlay?.setEmSensorPreset?.(k);
+      if (visorBtn) visorBtn.textContent = `Visor: ${k.toUpperCase()}`;
+      if (activeWebGlCanvas) {
+        activeWebGlCanvas.style.filter = VISOR_CSS[k] || 'none';
+      }
+      return k;
+    };
+    const cycleVisor = () => {
+      const idx = (VISOR_ORDER.indexOf(state.visorPreset) + 1) % VISOR_ORDER.length;
+      return setVisor(VISOR_ORDER[idx]);
+    };
+    state.setVisor = setVisor;
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyV') cycleVisor();
+    });
+    visorBtn?.addEventListener('click', cycleVisor);
+    document.getElementById('hud-toggle')?.addEventListener('click', () => {
+      document.getElementById('hud-body')?.classList.toggle('collapsed');
+    });
+
+    const updateHudReadout = (inLevel, originQ, dirQ) => {
+      const hit = inLevel ? destruction.inspectRay(originQ, dirQ, 1400) : null;
+      const dStats = destruction.getStats();
+      const pTel = overlay?.getTelemetry?.() || null;
+      const prStats = propsManager?.getStats?.() || null;
+
+      state.crosshairMaterial = hit;
+      state.destructionStats = dStats;
+      state.physicsTelemetry = pTel;
+      state.propsStats = prStats;
+      if (overlay?.gpu) {
+        state.uncapturedErrors = overlay.gpu.uncapturedErrors;
+      }
+
+      if (matReadout) {
+        matReadout.textContent = hit
+          ? `${hit.matKey} (${hit.texName})\nρ=${hit.rho0.toFixed(0)} kg/m³ · σy=${(hit.yieldSigma / 1e6).toFixed(0)} MPa\nTm=${hit.tMelt.toFixed(0)} K · T=${hit.tempK.toFixed(0)} K · Intact ${hit.integrityPct}%`
+          : (inLevel ? 'No solid surface in range' : 'Loading map...');
+      }
+      if (physReadout) {
+        const mpmAct = pTel?.mpm?.activeCount || pTel?.activeEstimate || 0;
+        const mpmMolten = pTel?.mpm?.moltenCount || 0;
+        const fvmT = pTel?.fvm?.peakTempK || pTel?.fvm?.maxTempK || 293;
+        const fvmP = (pTel?.fvm?.peakPressurePa || pTel?.fvm?.maxPressurePa || 101325) / 1000;
+        const detonated = prStats?.detonatedProps || 0;
+        physReadout.textContent =
+          `MPM: ${mpmAct} pts (${mpmMolten} molten)\n` +
+          `Carved: ${dStats.carvedCellCount} cells · ${dStats.carvedTriCount} tris\n` +
+          `Arcs: ${dStats.lightningArcCount} · Props: ${detonated} blown\n` +
+          `FVM Peak: ${fvmT.toFixed(0)} K · ${fvmP.toFixed(0)} kPa\n` +
+          `FPS: ${state.fps} · GPU: ${state.webgpuReady ? 'LIVE' : 'OFF'}`;
+      }
+    };
+
+    if (!pak0) {
+      // Standalone Slipgate fallback arena (e.g. GitHub Pages where shareware pak0.pak is excluded)
+      state.fallbackMode = true;
+      state.mapName = 'slipgate-arena';
+      if (loadingOverlay) loadingOverlay.remove();
+      propsManager = createQuakePropsManager({ scene: null, destructionManager: destruction });
+      destruction.setCallbacks({
+        onCarved(occGrid) { overlay?.physics?.uploadSolidOccupancy(occGrid); },
+        onSpawnDebris({ matKey, positions, velocities, tempK }) {
+          overlay?.physics?.spawnMpmCluster({ positions, velocities, matKeyOrId: matKey, tempK, radiusM: 0.17, damageInit: 0.65 });
+        },
+        onBlastFluid(payload) {
+          overlay?.physics?.injectBlastAndThermal({ ...payload, impulseScale: 0.00025 });
+        },
+        onImpact({ posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind }) {
+          propsManager?.damagePropsAt(posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind);
+        }
+      });
+
+      let fpsAccum = 0, fpsCount = 0, lastHud = 0;
+      const arena = createFallbackSlipgateArena({
+        destructionManager: destruction,
+        propsManager,
+        overlay,
+        onVisorCycle: cycleVisor,
+        onHudUpdate: ({ dt, originQ, fwd }) => {
+          state.frames += 1;
+          fpsAccum += dt;
+          fpsCount += 1;
+          const now = performance.now() / 1000;
+          if (now - lastHud >= 0.15) {
+            lastHud = now;
+            if (fpsAccum > 0) { state.fps = Math.round(fpsCount / fpsAccum); fpsAccum = 0; fpsCount = 0; }
+            updateHudReadout(true, originQ, fwd);
+          }
+        }
+      });
+      activeWebGlCanvas = arena.renderer.domElement;
+      state.triggerTestBlast = arena.fireBlast;
+      state.triggerLightningArc = arena.fireLightning;
+      state.spawnProps = () => propsManager.spawnShowcasePropsAround(arena.originQ, arena.getForward());
+      state.giveArsenal = () => {};
+      state.resetTerrain = () => {
+        destruction.restoreTerrain();
+        overlay?.physics?.clearParticles?.();
+        propsManager.clearProps();
+        propsManager.spawnShowcasePropsAround(arena.originQ, arena.getForward());
+      };
+      state.ready = true;
+
+      document.getElementById('btn-blast')?.addEventListener('click', state.triggerTestBlast);
+      document.getElementById('btn-lightning')?.addEventListener('click', state.triggerLightningArc);
+      document.getElementById('btn-props')?.addEventListener('click', state.spawnProps);
+      document.getElementById('btn-reset')?.addEventListener('click', state.resetTerrain);
+      document.getElementById('btn-recenter')?.addEventListener('click', () => overlay?.recenterPhysicsWindow(arena.originQ));
+
+      mountTouchControls({
+        mode: 'fps',
+        onMove: arena.setTouchMove,
+        onLook: arena.applyTouchLook,
+        actions: [
+          { label: 'Blast', onPress: arena.fireBlast },
+          { label: 'Zap', onPress: arena.fireLightning },
+          { label: 'Visor', onPress: cycleVisor }
+        ]
+      });
+      return;
+    }
+
+    // Full mrdoob/three-quake engine path
+    COM_AddPack(pak0);
+    if (typeof COM_PreloadMaps === 'function') {
+      try {
+        await COM_PreloadMaps(['spinev2', 'rapture1'], './quake-assets/maps/');
+      } catch (err) {
+        console.warn('[ulg-quake] Optional DM map preload skipped:', err?.message || err);
+      }
+    }
+
+    if (loadingLabel) loadingLabel.textContent = 'Starting Quake engine & WebGPU multiphysics...';
+    await Host_Init(parms);
+    installPbrLighting(scene, renderer);
+    activeWebGlCanvas = renderer?.domElement || null;
+
+    propsManager = createQuakePropsManager({ scene, destructionManager: destruction });
+    destruction.setCallbacks({
+      onCarved(occGrid) { overlay?.physics?.uploadSolidOccupancy(occGrid); },
+      onSpawnDebris({ matKey, positions, velocities, tempK }) {
+        overlay?.physics?.spawnMpmCluster({
+          positions,
+          velocities,
+          matKeyOrId: matKey,
+          tempK,
+          radiusM: 0.17,
+          massScale: 1.0,
+          damageInit: 0.65
+        });
+      },
+      onBlastFluid(payload) {
+        overlay?.physics?.injectBlastAndThermal({ ...payload, impulseScale: 0.00025 });
+      },
+      onImpact({ posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind }) {
+        propsManager?.damagePropsAt(posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind);
+      }
+    });
+
+    try {
+      await Draw_CachePicFromPNG('gfx/mainmenu_ext.lmp', './quake-assets/mainmenu.png');
+    } catch {
+      // Optional menu graphic
+    }
+
     const urlParams = new URLSearchParams(window.location.search);
     const requestedMap = urlParams.get('map') || 'e1m1';
     state.mapName = requestedMap;
@@ -146,52 +321,84 @@ async function main() {
 
     if (loadingOverlay) loadingOverlay.remove();
 
-    // Helper: fire a real explosion blast at the crosshair hit point (or 110 Quake units ahead)
     const triggerTestBlast = () => {
       const hit = destruction.inspectRay(r_origin, vpn, 520);
       const posQ = hit
         ? hit.hitPosQ
         : [r_origin[0] + vpn[0] * 140, r_origin[1] + vpn[1] * 140, r_origin[2] + vpn[2] * 140];
-      const res = destruction.applyImpact({
+      return {
         posQ,
-        radiusQ: 96,
-        blastEnergyJ: 5.5e5,
-        heatJ: 1.4e6,
-        peakPressurePa: 2.2e6,
-        forceCarve: true,
-        weaponKind: 'explosion'
-      });
-      return { posQ, ...res };
+        ...destruction.applyImpact({
+          posQ,
+          radiusQ: 96,
+          blastEnergyJ: 6.2e5,
+          heatJ: 4.8e6,
+          peakPressurePa: 2.2e6,
+          forceCarve: true,
+          weaponKind: 'explosion'
+        })
+      };
     };
 
+    const triggerLightningArc = () => {
+      const hit = destruction.inspectRay(r_origin, vpn, 520);
+      const posQ = hit
+        ? hit.hitPosQ
+        : [r_origin[0] + vpn[0] * 150, r_origin[1] + vpn[1] * 150, r_origin[2] + vpn[2] * 150];
+      return {
+        posQ,
+        ...destruction.applyImpact({
+          posQ,
+          radiusQ: 64,
+          blastEnergyJ: 2.0e5,
+          heatJ: 2.8e6,
+          peakPressurePa: 1.0e6,
+          weaponKind: 'lightning'
+        })
+      };
+    };
+
+    const spawnProps = () => propsManager.spawnShowcasePropsAround(r_origin, vpn);
     const giveArsenal = () => Cbuf_AddText('impulse 9\n');
     const resetTerrain = () => {
       destruction.restoreTerrain();
       overlay?.physics?.clearParticles?.();
+      propsManager.clearProps();
+      spawnProps();
     };
 
     state.triggerTestBlast = triggerTestBlast;
+    state.triggerLightningArc = triggerLightningArc;
+    state.spawnProps = spawnProps;
     state.giveArsenal = giveArsenal;
     state.resetTerrain = resetTerrain;
 
-    // HUD wiring
-    document.getElementById('hud-toggle')?.addEventListener('click', () => {
-      document.getElementById('hud-body')?.classList.toggle('collapsed');
-    });
     mapSelect?.addEventListener('change', (ev) => {
       const m = ev.target.value;
       state.mapName = m;
       centeredForMap = false;
+      propsManager.clearProps();
       Cbuf_AddText(`map ${m}\n`);
     });
     document.getElementById('btn-arsenal')?.addEventListener('click', giveArsenal);
     document.getElementById('btn-blast')?.addEventListener('click', triggerTestBlast);
+    document.getElementById('btn-lightning')?.addEventListener('click', triggerLightningArc);
+    document.getElementById('btn-props')?.addEventListener('click', spawnProps);
     document.getElementById('btn-reset')?.addEventListener('click', resetTerrain);
     document.getElementById('btn-recenter')?.addEventListener('click', () => {
       overlay?.recenterPhysicsWindow(r_origin);
     });
 
-    // Debug globals
+    mountTouchControls({
+      mode: 'fps',
+      actions: [
+        { label: 'Blast', onPress: triggerTestBlast },
+        { label: 'Zap', onPress: triggerLightningArc },
+        { label: 'Guns', onPress: giveArsenal },
+        { label: 'Visor', onPress: cycleVisor }
+      ]
+    });
+
     window.Cbuf_AddText = Cbuf_AddText;
     window.cls = cls;
     window.cl = cl;
@@ -205,6 +412,7 @@ async function main() {
     let fpsCount = 0;
     let lastHudUpdate = 0;
     let centeredForMap = false;
+    let lastKnockbackAt = 0;
 
     renderer.setAnimationLoop((timestamp) => {
       const newtime = timestamp / 1000;
@@ -214,20 +422,47 @@ async function main() {
       Host_Frame(dt);
 
       const inLevel = Boolean(cl && cl.worldmodel && sv && sv.active);
-      if (inLevel && !centeredForMap && destruction.getStats().registeredSurfaces > 0) {
+      if (inLevel && !centeredForMap && state.frames >= 4 && destruction.getStats().registeredSurfaces > 0) {
         centeredForMap = true;
         overlay?.recenterPhysicsWindow(r_origin);
+        spawnProps();
         state.ready = true;
       }
 
       if (overlay && inLevel) {
-        overlay.updateAndRender({
+        // Build entity probes (player + up to 15 props) for live FVM shockwave feedback
+        const probesQ = [[r_origin[0], r_origin[1], r_origin[2]]];
+        for (let i = 0; i < propsManager.props.length && probesQ.length < 16; i += 1) {
+          const p = propsManager.props[i];
+          if (!p.detonated) probesQ.push(p.posQ);
+        }
+        const probes = overlay.updateAndRender({
           dtS: dt,
           vieworgQ: r_origin,
           vpnQ: vpn,
           vupQ: vup,
-          fovYDeg: camera?.fov || 60
+          fovYDeg: camera?.fov || 60,
+          entityProbesQ: probesQ,
+          clipBottomHud: true
         });
+        // Apply gentle clamped shockwave knockback to player velocity when overpressure spikes
+        const playerProbe = probes?.[0];
+        const playerEnt = sv?.edicts?.[1];
+        if (playerProbe && playerEnt?.v?.velocity && newtime - lastKnockbackAt > 0.25) {
+          if (Math.abs(playerProbe.overpressurePa) > 12000) {
+            lastKnockbackAt = newtime;
+            state.fvmKnockbackEvents += 1;
+            // Convert ULG velocity (X=right, Y=up, Z=back) back to Quake velocity (X=fwd, Y=left, Z=up)
+            const qvx = Math.max(-90, Math.min(90, -playerProbe.vel[2] * 18));
+            const qvy = Math.max(-90, Math.min(90, -playerProbe.vel[0] * 18));
+            const qvz = Math.max(0, Math.min(80, playerProbe.vel[1] * 15));
+            if (Number.isFinite(qvx) && Number.isFinite(qvy) && Number.isFinite(qvz)) {
+              playerEnt.v.velocity[0] += qvx;
+              playerEnt.v.velocity[1] += qvy;
+              playerEnt.v.velocity[2] += qvz;
+            }
+          }
+        }
       }
 
       fpsAccum += dt;
@@ -241,33 +476,7 @@ async function main() {
           fpsAccum = 0;
           fpsCount = 0;
         }
-        const hit = inLevel ? destruction.inspectRay(r_origin, vpn, 1400) : null;
-        const dStats = destruction.getStats();
-        const pTel = overlay?.getTelemetry?.() || null;
-
-        state.crosshairMaterial = hit;
-        state.destructionStats = dStats;
-        state.physicsTelemetry = pTel;
-        if (overlay?.gpu) {
-          state.uncapturedErrors = overlay.gpu.uncapturedErrors;
-        }
-
-        if (matReadout) {
-          matReadout.textContent = hit
-            ? `${hit.matKey} (${hit.texName})\nρ=${hit.rho0.toFixed(0)} kg/m³ · σy=${(hit.yieldSigma / 1e6).toFixed(0)} MPa\nTm=${hit.tMelt.toFixed(0)} K · T=${hit.tempK.toFixed(0)} K · Intact ${hit.integrityPct}%`
-            : (inLevel ? 'No solid surface in range' : 'Loading map...');
-        }
-        if (physReadout) {
-          const mpmAct = pTel?.mpm?.activeCount || pTel?.activeEstimate || 0;
-          const mpmMolten = pTel?.mpm?.moltenCount || 0;
-          const fvmT = pTel?.fvm?.peakTempK || pTel?.fvm?.maxTempK || 293;
-          const fvmP = (pTel?.fvm?.peakPressurePa || pTel?.fvm?.maxPressurePa || 101325) / 1000;
-          physReadout.textContent =
-            `MPM: ${mpmAct} pts (${mpmMolten} molten)\n` +
-            `Carved: ${dStats.carvedCellCount} cells · ${dStats.carvedTriCount} tris\n` +
-            `FVM Peak: ${fvmT.toFixed(0)} K · ${fvmP.toFixed(0)} kPa\n` +
-            `FPS: ${state.fps} · GPU: ${state.webgpuReady ? 'LIVE' : 'OFF'}`;
-        }
+        updateHudReadout(inLevel, r_origin, vpn);
       }
     });
   } catch (err) {

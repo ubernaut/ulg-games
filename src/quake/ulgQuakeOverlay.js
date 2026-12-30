@@ -33,7 +33,8 @@ export async function createQuakeUlgOverlay({ destructionManager, container = do
 
   const overlayCanvas = document.createElement('canvas');
   overlayCanvas.id = 'ulg-quake-overlay';
-  overlayCanvas.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:10;';
+  // Clip bottom 20% so flying shrapnel stays cleanly behind Quake's status bar HUD (y=576/720)
+  overlayCanvas.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:5;clip-path:inset(0 0 20% 0);';
   container.appendChild(overlayCanvas);
 
   const dprSafe = () => Math.min(window.devicePixelRatio || 1, 2);
@@ -91,7 +92,7 @@ export async function createQuakeUlgOverlay({ destructionManager, container = do
         velocities,
         matKeyOrId: matKey,
         tempK,
-        radiusM: 0.17,
+        radiusM: 0.048,
         massScale: 1.0,
         damageInit: 0.65
       });
@@ -108,18 +109,21 @@ export async function createQuakeUlgOverlay({ destructionManager, container = do
     }
   });
 
-  // Dynamic depth-only BSP occluder vertex buffer
+  // Dynamic depth-only BSP occluder vertex buffer & plasma arc line buffer
   let occBuf = null;
   let occVertCount = 0;
   let lastOccSyncTime = -10;
   let lastOccCarved = -1;
+  let lineBuf = null;
 
   function syncOccluder(cameraOriginQ, nowS) {
     const stats = destructionManager.getStats();
-    if (occBuf && stats.carvedCellCount === lastOccCarved && nowS - lastOccSyncTime < 1.5) return;
-    // Skip occluder right next to camera blasts so carved openings & sparks render vividly
+    if (occBuf && stats.carvedCellCount === lastOccCarved && nowS - lastOccSyncTime < 1.0) return;
     const tris = destructionManager.buildOccluderTrianglesUlg(cameraOriginQ, 950, 5000);
-    if (tris.length < 9) return;
+    if (tris.length < 9) {
+      occVertCount = 0;
+      return;
+    }
     const byteSize = Math.max(64, tris.byteLength);
     if (!occBuf || occBuf.size < byteSize) {
       try { occBuf?.destroy?.(); } catch {}
@@ -136,28 +140,48 @@ export async function createQuakeUlgOverlay({ destructionManager, container = do
   }
 
   let frameCounter = 0;
-  function updateAndRender({ dtS = 1 / 60, vieworgQ, vpnQ, vupQ, fovYDeg = 60 }) {
-    if (gpu.lost) return;
+  function updateAndRender({ dtS = 1 / 60, vieworgQ, vpnQ, vupQ, fovYDeg = 60, entityProbesQ = null, clipBottomHud = true }) {
+    if (gpu.lost) return [];
     frameCounter += 1;
     const nowS = performance.now() / 1000;
-
-    // Step live ULG2 GPU multiphysics (async compact readback every 6 frames)
-    physics.step(dtS, { readTelemetry: (frameCounter % 6) === 0 });
+    overlayCanvas.style.clipPath = clipBottomHud ? 'inset(0 0 20% 0)' : 'none';
 
     const offQ = destructionManager.originOffsetQ;
+    if (Array.isArray(entityProbesQ) && entityProbesQ.length > 0) {
+      physics.setFluidProbes(entityProbesQ.map((q) => quakeToUlgPos(q, offQ)));
+    }
+
+    // Step live ULG2 LawGraph GPU multiphysics (async compact readback every 6 frames)
+    physics.step(dtS, { readTelemetry: (frameCounter % 6) === 0 });
+    syncOccluder(vieworgQ, nowS);
+
+    const arcVerts = destructionManager.buildActiveArcLinesUlg(dtS);
+    let linePayload = null;
+    if (arcVerts.length >= 14) {
+      const byteSize = Math.max(64, arcVerts.byteLength);
+      if (!lineBuf || lineBuf.size < byteSize) {
+        try { lineBuf?.destroy?.(); } catch {}
+        lineBuf = gpu.device.createBuffer({
+          label: 'ulg-quake-arc-lines',
+          size: Math.ceil(byteSize * 1.5),
+          usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST
+        });
+      }
+      gpu.device.queue.writeBuffer(lineBuf, 0, arcVerts);
+      linePayload = { buffer: lineBuf, vertexCount: Math.floor(arcVerts.length / 7) };
+    }
+
     const eyeU = quakeToUlgPos(vieworgQ, offQ);
     const fwdU = quakeDirToUlgDir(vpnQ);
     const upU = quakeDirToUlgDir(vupQ);
     const targetU = [eyeU[0] + fwdU[0] * 10, eyeU[1] + fwdU[1] * 10, eyeU[2] + fwdU[2] * 10];
     const aspect = overlayCanvas.width / Math.max(1, overlayCanvas.height);
 
-    // Match Quake's Three.js camera projection AND keep WebGPU canvas scaled identically to full viewport
     const view = mat4LookAt(eyeU, targetU, upU);
     const proj = mat4PerspectiveWebGpu((fovYDeg * Math.PI) / 180, aspect, 4 / 37.5, 4096 / 37.5);
     const viewProj = mat4Mul(proj, view);
     const invViewProj = mat4Invert(viewProj);
 
-    // Skip opaque self-occlusion in front of active hallway blasts so glowing sparks & rubble read cleanly over the 3D scene
     const tex = ctx.getCurrentTexture();
     renderer.renderFrame({
       colorView: tex.createView(),
@@ -168,14 +192,15 @@ export async function createQuakeUlgOverlay({ destructionManager, container = do
       cameraPos: eyeU,
       timeS: nowS,
       volIntensity: 1.25,
-      occluderMeshes: [],
+      occluderMeshes: occBuf && occVertCount > 0 ? [{ vertexBuf: occBuf, vertexCount: occVertCount }] : [],
+      lineBuffer: linePayload,
       drawMpm: true,
       drawVolumetric: true
     });
+    return physics.getFluidProbes();
   }
 
   function recenterPhysicsWindow(centerQ) {
-    // Anchor ULG world Y=0 cleanly below the player's feet so floor debris collides inside domain [domainMinM, domainMaxM]
     destructionManager.setOriginOffsetQ([centerQ[0], centerQ[1], centerQ[2] - 120]);
     physics.clearParticles();
     physics.uploadSolidOccupancy(destructionManager.occGrid);
@@ -185,6 +210,7 @@ export async function createQuakeUlgOverlay({ destructionManager, container = do
   function dispose() {
     window.removeEventListener('resize', resizeCanvas);
     try { occBuf?.destroy?.(); } catch {}
+    try { lineBuf?.destroy?.(); } catch {}
     renderer.dispose();
     physics.dispose();
     overlayCanvas.remove();
@@ -197,6 +223,7 @@ export async function createQuakeUlgOverlay({ destructionManager, container = do
     overlayCanvas,
     updateAndRender,
     recenterPhysicsWindow,
+    setEmSensorPreset: (presetKey) => renderer.setEmSensorPreset(presetKey),
     getTelemetry: () => physics.getTelemetry(),
     dispose
   };

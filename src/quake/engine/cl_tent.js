@@ -74,7 +74,7 @@ function CL_ParseBeam( m ) {
 
 	// Thunderbolt Joule heating: deposits thermal energy capable of melting steel/stone
 	const d = getActiveQuakeDestruction();
-	if ( d ) d.applyImpact( { posQ: end, radiusQ: 40, blastEnergyJ: 9.0e4, heatJ: 1.2e6, peakPressurePa: 4.0e5, weaponKind: 'thermal' } );
+	if ( d ) d.applyImpact( { posQ: end, radiusQ: 54, blastEnergyJ: 1.6e5, heatJ: 2.2e6, peakPressurePa: 7.5e5, weaponKind: 'lightning' } );
 
 	// Use server time (cl.mtime[0]) for beam timing to avoid mismatch with
 	// client-side prediction which modifies cl.time
@@ -211,7 +211,7 @@ export function CL_ParseTEnt() {
 			pos[ 2 ] = MSG_ReadCoord();
 			R_ParticleExplosion( pos );
 			const d = getActiveQuakeDestruction();
-			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 82, blastEnergyJ: 4.2e5, heatJ: 8.5e5, peakPressurePa: 1.8e6, weaponKind: 'explosion' } );
+			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 82, blastEnergyJ: 4.2e5, heatJ: 4.8e6, peakPressurePa: 1.8e6, weaponKind: 'explosion' } );
 			const dl = CL_AllocDlight( 0 );
 			VectorCopy( pos, dl.origin );
 			dl.radius = 350;
@@ -274,7 +274,7 @@ export function CL_ParseTEnt() {
 			const colorLength = MSG_ReadByte();
 			R_ParticleExplosion2( pos, colorStart, colorLength );
 			const d = getActiveQuakeDestruction();
-			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 86, blastEnergyJ: 4.5e5, heatJ: 9.0e5, peakPressurePa: 1.9e6, weaponKind: 'explosion' } );
+			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 86, blastEnergyJ: 4.5e5, heatJ: 4.8e6, peakPressurePa: 1.9e6, weaponKind: 'explosion' } );
 			const dl2 = CL_AllocDlight( 0 );
 			VectorCopy( pos, dl2.origin );
 			dl2.radius = 350;

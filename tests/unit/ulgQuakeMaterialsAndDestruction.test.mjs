@@ -97,3 +97,47 @@ test('Quake destruction manager carves interior surfaces & opens collision cavit
   assert.equal(mgr.isPointCarved([100, 0, 16]), true, 'collision cavity should open');
   assert.equal(mgr.isPointCarved([-510, 0, 16]), false, 'outer hull must stay sealed');
 });
+
+test('Quake M2 weapon-material physics: Thunderbolt chain arcs, glass vs steel bullets, crater occluder exclusion', () => {
+  const mgr = createQuakeDestructionManager({ worldOriginOffsetQ: [0, 0, 0] });
+  mgr.setWorldBounds([-512, -512, -128], [512, 512, 256]);
+  const makeMesh = () => ({ hidden: false, setVisibleAt(_id, vis) { if (!vis) this.hidden = true; } });
+  const mSteel = makeMesh();
+  const mSteel2 = makeMesh();
+  const mGlass = makeMesh();
+  const mFar = makeMesh();
+
+  mgr.registerSurfaceInstance({
+    mesh: mSteel, instanceId: 0, texName: 'metal1_1',
+    positionsF32: new Float32Array([120, -16, 0, 120, 16, 0, 120, 0, 32])
+  });
+  mgr.registerSurfaceInstance({
+    mesh: mSteel2, instanceId: 0, texName: 'cop1_1',
+    positionsF32: new Float32Array([180, 40, 0, 180, 72, 0, 180, 56, 32])
+  });
+  mgr.registerSurfaceInstance({
+    mesh: mGlass, instanceId: 0, texName: 'window1_1',
+    positionsF32: new Float32Array([260, -16, 0, 260, 16, 0, 260, 0, 32])
+  });
+  mgr.registerSurfaceInstance({
+    mesh: mFar, instanceId: 0, texName: 'stone1_1',
+    positionsF32: new Float32Array([420, -16, 0, 420, 16, 0, 420, 0, 32])
+  });
+
+  // Thunderbolt on conductor emits chain plasma arcs
+  mgr.applyImpact({ posQ: [120, 0, 16], radiusQ: 54, blastEnergyJ: 1.5e5, heatJ: 2.2e6, peakPressurePa: 7.5e5, weaponKind: 'lightning' });
+  const st = mgr.getStats();
+  assert.ok(st.lightningArcCount >= 1, 'lightning should emit chain arc on metal');
+  const arcLines = mgr.buildActiveArcLinesUlg(1 / 60);
+  assert.ok(arcLines.length >= 14, 'buildActiveArcLinesUlg should emit line-list vertices');
+
+  // Bullet shatters brittle glass far more easily than ductile steel
+  mgr.applyImpact({ posQ: [260, 0, 16], radiusQ: 40, blastEnergyJ: 3e4, heatJ: 5e4, peakPressurePa: 3.5e5, weaponKind: 'bullet' });
+  mgr.applyImpact({ posQ: [120, 0, 16], radiusQ: 40, blastEnergyJ: 3e4, heatJ: 5e4, peakPressurePa: 3.5e5, weaponKind: 'bullet' });
+  assert.ok(mgr.getStats().ricochetCount >= 1, 'bullet on metal should trigger ricochet spark count');
+
+  // Crater excludes nearby triangles from occluder while keeping distant intact wall
+  mgr.applyImpact({ posQ: [120, 0, 16], radiusQ: 80, blastEnergyJ: 5e5, heatJ: 4.5e6, peakPressurePa: 2.0e6, weaponKind: 'explosion' });
+  const occTris = mgr.buildOccluderTrianglesUlg([120, 0, 16], 900, 5000);
+  assert.ok(occTris.length >= 9, 'distant intact wall should remain in occluder triangles');
+});

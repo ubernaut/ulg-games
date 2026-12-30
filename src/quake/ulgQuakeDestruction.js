@@ -13,6 +13,11 @@
 //          particles of that exact Gate 1-2 material + FVM blast overpressure/fireball!
 
 import {
+  computeElectricalConductivityClass,
+  deriveCombustionEnthalpyJKg,
+  queryMaterialReactions
+} from '../shared/ulgMaterialLibrary.js';
+import {
   getQuakeMaterialBank,
   getQuakeMaterialDestructionStats,
   quakeToUlgPos,
@@ -61,6 +66,9 @@ export function createQuakeDestructionManager({
   const cells = new Map();
   // Carved crater spheres (for exact continuous collision carving in world.js / pmove.js!)
   const carvedSpheres = []; // { cx, cy, cz, r, r2 }
+  // Active electrical plasma arcs & recent craters for dynamic WebGPU line rendering + occluder exclusion
+  const activeArcs = []; // { fromU, toU, ttlS, maxTtlS, color }
+  const recentCraters = []; // { posQ, r, ttlS }
   // Outer hull bounds from map AABB (with safety inset so players cannot breach outer void)
   let hullMinQ = [-1e5, -1e5, -1e5];
   let hullMaxQ = [1e5, 1e5, 1e5];
@@ -68,10 +76,16 @@ export function createQuakeDestructionManager({
   let carvedCellCount = 0;
   let carvedTriCount = 0;
   let totalDamageEvents = 0;
+  let lightningArcCount = 0;
+  let ricochetCount = 0;
+  let propExplosions = 0;
+  let chemicalReactionsTriggered = 0;
   let lastCraterPosQ = null;
   let onCarvedCallback = null;
   let onSpawnDebrisCallback = null;
   let onBlastFluidCallback = null;
+  let onImpactCallback = null;
+  let impactDepth = 0;
 
   function setWorldBounds(mins, maxs) {
     if (!mins || !maxs) return;
@@ -84,15 +98,23 @@ export function createQuakeDestructionManager({
     registeredSurfaces.length = 0;
     cells.clear();
     carvedSpheres.length = 0;
+    activeArcs.length = 0;
+    recentCraters.length = 0;
     occGrid.fill(0);
     carvedCellCount = 0;
     carvedTriCount = 0;
     totalDamageEvents = 0;
+    lightningArcCount = 0;
+    ricochetCount = 0;
+    propExplosions = 0;
+    chemicalReactionsTriggered = 0;
     lastCraterPosQ = null;
   }
 
   function restoreTerrain() {
     carvedSpheres.length = 0;
+    activeArcs.length = 0;
+    recentCraters.length = 0;
     carvedCellCount = 0;
     carvedTriCount = 0;
     for (const c of cells.values()) {
@@ -241,6 +263,107 @@ export function createQuakeDestructionManager({
     let newlyCarved = 0;
     let peakTempK = 293.15;
     const debrisBatches = new Map(); // matKey -> { positions: [], velocities: [], tempK }
+    const effHeatJ = weaponKind === 'explosion' ? Math.max(4.2e6, heatJ) : heatJ;
+    const effPressurePa = weaponKind === 'explosion' ? Math.max(1.8e6, peakPressurePa) : peakPressurePa;
+    const hitSurf = findNearestSurface(posQ, 220);
+    const hitMatInfo = bank.getMaterialInfo(hitSurf?.matKey || 'Fe');
+
+    // Material-specific bullet ricochet / glass shatter / wood splintering
+    if (weaponKind === 'bullet') {
+      if (hitMatInfo.metallic > 0.5) {
+        ricochetCount += 1;
+        const uHit = quakeToUlgPos(posQ, originOffsetQ);
+        const spPos = [];
+        const spVel = [];
+        for (let k = 0; k < 8; k += 1) {
+          spPos.push([uHit[0], uHit[1], uHit[2]]);
+          spVel.push([(Math.random() - 0.5) * 9, 2.0 + Math.random() * 6, (Math.random() - 0.5) * 9]);
+        }
+        debrisBatches.set(hitMatInfo.key, { positions: spPos, velocities: spVel, tempK: 1650.0 });
+      } else if (hitMatInfo.key === 'C10H14O5') {
+        const uHit = quakeToUlgPos(posQ, originOffsetQ);
+        const spPos = [];
+        const spVel = [];
+        for (let k = 0; k < 6; k += 1) {
+          spPos.push([uHit[0], uHit[1], uHit[2]]);
+          spVel.push([(Math.random() - 0.5) * 5, 1.5 + Math.random() * 3.5, (Math.random() - 0.5) * 5]);
+        }
+        debrisBatches.set('C10H14O5', { positions: spPos, velocities: spVel, tempK: 340.0 });
+      }
+    }
+
+    // Thunderbolt / lightning weapon: real ULG electrical conductivity chain arcing & underwater electrolysis
+    if (weaponKind === 'lightning' || weaponKind === 'thermal') {
+      const cond = computeElectricalConductivityClass(hitMatInfo);
+      if (cond.kind === 'conductor') {
+        const uFrom = quakeToUlgPos(posQ, originOffsetQ);
+        const arcTargets = [];
+        for (let i = 0; i < registeredSurfaces.length && arcTargets.length < 4; i += 1) {
+          const s = registeredSurfaces[i];
+          if (s.carved || s === hitSurf) continue;
+          const sInfo = bank.getMaterialInfo(s.matKey);
+          if (computeElectricalConductivityClass(sInfo).kind !== 'conductor') continue;
+          const d = Math.hypot(s.centerQ[0] - qx, s.centerQ[1] - qy, s.centerQ[2] - qz);
+          if (d > 16 && d < 220) {
+            arcTargets.push(s);
+          }
+        }
+        // Always emit at least 1 crisp arc bolt across the impact point even in open space
+        if (arcTargets.length === 0) {
+          const uAlt = [uFrom[0] + (Math.random() - 0.5) * 3.2, uFrom[1] + 0.8 + Math.random() * 1.4, uFrom[2] + (Math.random() - 0.5) * 3.2];
+          activeArcs.push({ fromU: uFrom, toU: uAlt, ttlS: 0.55, maxTtlS: 0.55, color: [0.42, 0.86, 1.0] });
+          lightningArcCount += 1;
+        } else {
+          for (const tgt of arcTargets) {
+            activeArcs.push({
+              fromU: uFrom,
+              toU: quakeToUlgPos(tgt.centerQ, originOffsetQ),
+              ttlS: 0.65,
+              maxTtlS: 0.65,
+              color: [0.42, 0.86, 1.0]
+            });
+            lightningArcCount += 1;
+            const tCell = cells.get(quakePosToCellKey(tgt.centerQ));
+            if (tCell) {
+              tCell.tempK = Math.min(3400, tCell.tempK + 650);
+              if (tCell.tempK > peakTempK) peakTempK = tCell.tempK;
+            }
+          }
+        }
+        const spPos = [];
+        const spVel = [];
+        for (let k = 0; k < 14; k += 1) {
+          spPos.push([uFrom[0] + (Math.random() - 0.5) * 0.4, uFrom[1] + (Math.random() - 0.5) * 0.4, uFrom[2] + (Math.random() - 0.5) * 0.4]);
+          spVel.push([(Math.random() - 0.5) * 8, 2 + Math.random() * 5, (Math.random() - 0.5) * 8]);
+        }
+        debrisBatches.set(hitMatInfo.key, {
+          positions: [...(debrisBatches.get(hitMatInfo.key)?.positions || []), ...spPos],
+          velocities: [...(debrisBatches.get(hitMatInfo.key)?.velocities || []), ...spVel],
+          tempK: 2050.0
+        });
+      } else if (cond.kind === 'electrolyte') {
+        chemicalReactionsTriggered += 1;
+        lightningArcCount += 1;
+        const rx = queryMaterialReactions(hitMatInfo.key === 'Na' ? 'Na' : 'H2O', hitMatInfo.key === 'Na' ? 'H2O' : 'Na');
+        void rx;
+        const uFrom = quakeToUlgPos(posQ, originOffsetQ);
+        activeArcs.push({ fromU: uFrom, toU: [uFrom[0], uFrom[1] + 2.4, uFrom[2]], ttlS: 0.7, maxTtlS: 0.7, color: [0.65, 0.95, 1.0] });
+        const stPos = [];
+        const stVel = [];
+        for (let k = 0; k < 20; k += 1) {
+          stPos.push([uFrom[0] + (Math.random() - 0.5) * 0.6, uFrom[1] + 0.2, uFrom[2] + (Math.random() - 0.5) * 0.6]);
+          stVel.push([(Math.random() - 0.5) * 6, 4 + Math.random() * 6, (Math.random() - 0.5) * 6]);
+        }
+        debrisBatches.set('H2O', { positions: stPos, velocities: stVel, tempK: 520.0 });
+        onBlastFluidCallback?.({
+          posM: uFrom,
+          radiusM: 4.5,
+          energyJ: 5.5e5,
+          peakPressurePa: 2.0e6,
+          heatJ: 4.5e6
+        });
+      }
+    }
 
     for (const cell of cells.values()) {
       if (!cell.destructible) continue;
@@ -255,14 +378,19 @@ export function createQuakeDestructionManager({
       const mat = bank.getMaterialInfo(cell.matKey);
 
       // Physical stress-vs-strength damage using ULG Gate 1-2 yieldSigma & Pugh ratio
-      const stressRatio = (peakPressurePa * falloff) / Math.max(1e6, mat.yieldSigma * 0.008);
-      const heatDeltaK = (heatJ * falloff) / Math.max(200, mat.rho0 * mat.cp * 0.06);
+      const stressRatio = (effPressurePa * falloff) / Math.max(1e6, mat.yieldSigma * 0.008);
+      const heatDeltaK = (effHeatJ * falloff) / Math.max(200, mat.rho0 * mat.cp * 0.06);
       cell.tempK = Math.min(3400, cell.tempK + heatDeltaK);
       if (cell.tempK > peakTempK) peakTempK = cell.tempK;
 
       // Melt-weakening factor as material approaches its real ULG T_melt
       const thermalWeak = cell.tempK >= mat.tMelt * 0.85 ? 2.5 : (cell.tempK >= mat.tMelt * 0.55 ? 1.4 : 1.0);
-      const dmgAdd = forceCarve && dist <= r ? 2.0 : stressRatio * thermalWeak * (weaponKind === 'explosion' ? 1.25 : 0.35);
+      let weaponMult = weaponKind === 'explosion' ? 1.25 : 0.35;
+      if (weaponKind === 'bullet') {
+        if (mat.key === 'SiO2') weaponMult = 3.5;
+        else if (mat.metallic > 0.5) weaponMult = 0.08;
+      }
+      const dmgAdd = forceCarve && dist <= r ? 2.0 : stressRatio * thermalWeak * weaponMult;
       cell.damage += dmgAdd;
 
       if (!cell.carved && cell.damage >= 1.0 && dist <= r * 1.15) {
@@ -321,6 +449,8 @@ export function createQuakeDestructionManager({
     if (weaponKind === 'explosion' || forceCarve) {
       carvedSpheres.push({ cx: qx, cy: qy, cz: qz, r: r * 0.55, r2: (r * 0.55) * (r * 0.55) });
       if (carvedSpheres.length > 96) carvedSpheres.shift();
+      recentCraters.push({ posQ: [qx, qy, qz], r: Math.max(60, r), ttlS: 12.0 });
+      if (recentCraters.length > 24) recentCraters.shift();
       lastCraterPosQ = [qx, qy, qz];
 
       // Spawn glowing fiery core sparks + shrapnel right at the blast impact point so explosion reads dramatically
@@ -342,9 +472,9 @@ export function createQuakeDestructionManager({
           Math.sin(phi) * Math.sin(theta) * sp
         ]);
       }
-      debrisBatches.set(findNearestSurface(posQ)?.matKey || 'Fe', {
-        positions: [...(debrisBatches.get(findNearestSurface(posQ)?.matKey || 'Fe')?.positions || []), ...sparkPos],
-        velocities: [...(debrisBatches.get(findNearestSurface(posQ)?.matKey || 'Fe')?.velocities || []), ...sparkVel],
+      debrisBatches.set(hitSurf?.matKey || 'Fe', {
+        positions: [...(debrisBatches.get(hitSurf?.matKey || 'Fe')?.positions || []), ...sparkPos],
+        velocities: [...(debrisBatches.get(hitSurf?.matKey || 'Fe')?.velocities || []), ...sparkVel],
         tempK: Math.max(1950, peakTempK)
       });
     }
@@ -365,15 +495,30 @@ export function createQuakeDestructionManager({
       posM: uBlastPos,
       radiusM: Math.max(2.2, (r / QUAKE_UNITS_PER_METER) * 1.45),
       energyJ: blastEnergyJ,
-      peakPressurePa,
-      heatJ
+      peakPressurePa: effPressurePa,
+      heatJ: effHeatJ
     });
 
     if (newlyCarved > 0) {
       rebuildOccupancyGrid();
     }
 
-    return { carvedCells: newlyCarved, totalCarvedCells: carvedCellCount, spawnedParticles, peakTempK };
+    if (onImpactCallback && impactDepth < 3) {
+      impactDepth += 1;
+      try {
+        onImpactCallback({
+          posQ: [qx, qy, qz],
+          radiusQ: r,
+          peakPressurePa: effPressurePa,
+          heatDeltaK: weaponKind === 'explosion' ? 650 : 280,
+          weaponKind
+        });
+      } finally {
+        impactDepth -= 1;
+      }
+    }
+
+    return { carvedCells: newlyCarved, totalCarvedCells: carvedCellCount, spawnedParticles, peakTempK, lightningArcCount };
   }
 
   function findNearestSurface(qPos, maxDist = 260) {
@@ -461,7 +606,8 @@ export function createQuakeDestructionManager({
 
   /**
    * Collect triangle positions (in ULG SI meters) of intact surfaces within the active physics box
-   * for the WebGPU depth-only occluder pass.
+   * for the WebGPU depth-only occluder pass, excluding triangles near active blast craters so
+   * foreground blast debris remains fully visible while distant walls occlude cleanly.
    */
   function buildOccluderTrianglesUlg(centerQ, maxDistQ = 900, maxTris = 6000) {
     const out = [];
@@ -474,6 +620,15 @@ export function createQuakeDestructionManager({
       const dy = s.centerQ[1] - centerQ[1];
       const dz = s.centerQ[2] - centerQ[2];
       if (dx * dx + dy * dy + dz * dz > md2) continue;
+
+      let nearCrater = false;
+      for (let c = 0; c < recentCraters.length; c += 1) {
+        const cr = recentCraters[c];
+        const cd = Math.hypot(s.centerQ[0] - cr.posQ[0], s.centerQ[1] - cr.posQ[1], s.centerQ[2] - cr.posQ[2]);
+        if (cd < 60 + cr.r * 0.4) { nearCrater = true; break; }
+      }
+      if (nearCrater) continue;
+
       const v = s.vertsQ;
       for (let k = 0; k < v.length && triAdded < maxTris; k += 9) {
         const p0 = quakeToUlgPos([v[k], v[k + 1], v[k + 2]], originOffsetQ);
@@ -486,6 +641,54 @@ export function createQuakeDestructionManager({
     return new Float32Array(out);
   }
 
+  /**
+   * Build dynamic WebGPU line-list vertices (7 floats/vert: x, y, z, r, g, b, a) for
+   * jagged Thunderbolt plasma arcs and glowing molten crater rims.
+   */
+  function buildActiveArcLinesUlg(dtS = 1 / 60) {
+    const out = [];
+    for (let i = activeArcs.length - 1; i >= 0; i -= 1) {
+      const a = activeArcs[i];
+      a.ttlS -= dtS;
+      if (a.ttlS <= 0) { activeArcs.splice(i, 1); continue; }
+      const alpha = Math.max(0.15, Math.min(1.0, a.ttlS / a.maxTtlS));
+      const segs = 8;
+      let px = a.fromU[0], py = a.fromU[1], pz = a.fromU[2];
+      for (let s = 1; s <= segs; s += 1) {
+        const t = s / segs;
+        const j = s < segs ? 0.24 * Math.sin(t * Math.PI) : 0;
+        const nx = a.fromU[0] + (a.toU[0] - a.fromU[0]) * t + (Math.random() - 0.5) * j * 2;
+        const ny = a.fromU[1] + (a.toU[1] - a.fromU[1]) * t + (Math.random() - 0.5) * j * 2;
+        const nz = a.fromU[2] + (a.toU[2] - a.fromU[2]) * t + (Math.random() - 0.5) * j * 2;
+        out.push(px, py, pz, a.color[0], a.color[1], a.color[2], alpha);
+        out.push(nx, ny, nz, 0.92, 0.98, 1.0, alpha);
+        px = nx; py = ny; pz = nz;
+      }
+    }
+    for (let i = recentCraters.length - 1; i >= 0; i -= 1) {
+      const c = recentCraters[i];
+      c.ttlS -= dtS;
+      if (c.ttlS <= 0) { recentCraters.splice(i, 1); continue; }
+      if (c.ttlS > 6.0) {
+        const fade = Math.min(1, (c.ttlS - 6.0) / 6.0) * 0.72;
+        const uC = quakeToUlgPos(c.posQ, originOffsetQ);
+        const radM = Math.max(0.45, Math.min(1.6, (c.r * 0.45) / QUAKE_UNITS_PER_METER));
+        const ringSegs = 12;
+        for (let s = 0; s < ringSegs; s += 1) {
+          const a0 = (s / ringSegs) * Math.PI * 2;
+          const a1 = ((s + 1) / ringSegs) * Math.PI * 2;
+          out.push(uC[0] + Math.cos(a0) * radM, uC[1] + 0.08, uC[2] + Math.sin(a0) * radM, 1.0, 0.42, 0.08, fade);
+          out.push(uC[0] + Math.cos(a1) * radM, uC[1] + 0.08, uC[2] + Math.sin(a1) * radM, 1.0, 0.65, 0.16, fade);
+        }
+      }
+    }
+    return new Float32Array(out);
+  }
+
+  function recordPropExplosion() {
+    propExplosions += 1;
+  }
+
   function getStats() {
     return {
       registeredSurfaces: registeredSurfaces.length,
@@ -494,6 +697,11 @@ export function createQuakeDestructionManager({
       carvedTriCount,
       carvedSphereCount: carvedSpheres.length,
       totalDamageEvents,
+      lightningArcCount,
+      ricochetCount,
+      propExplosions,
+      chemicalReactionsTriggered,
+      activeArcCount: activeArcs.length,
       lastCraterPosQ
     };
   }
@@ -503,10 +711,11 @@ export function createQuakeDestructionManager({
     occGrid,
     get originOffsetQ() { return originOffsetQ; },
     setOriginOffsetQ(next) { originOffsetQ = [...next]; rebuildOccupancyGrid(); },
-    setCallbacks({ onCarved, onSpawnDebris, onBlastFluid }) {
+    setCallbacks({ onCarved, onSpawnDebris, onBlastFluid, onImpact }) {
       onCarvedCallback = onCarved;
       onSpawnDebrisCallback = onSpawnDebris;
       onBlastFluidCallback = onBlastFluid;
+      onImpactCallback = onImpact;
     },
     setWorldBounds,
     resetLevel,
@@ -518,7 +727,10 @@ export function createQuakeDestructionManager({
     inspectRay,
     findNearestSurface,
     buildOccluderTrianglesUlg,
+    buildActiveArcLinesUlg,
+    recordPropExplosion,
     getStats,
+    getCombustionEnthalpyJKg: (key) => deriveCombustionEnthalpyJKg(key),
     quakeToUlgPos: (p) => quakeToUlgPos(p, originOffsetQ),
     ulgToQuakePos: (p) => ulgToQuakePos(p, originOffsetQ)
   };

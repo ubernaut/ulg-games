@@ -30,17 +30,20 @@ test('ULG-Quake loads e1m1 with Gate 1-2 PBR materials, live WebGPU destruction,
   expect(initial.uncapturedErrors).toEqual([]);
   await page.screenshot({ path: 'test-results/quake-01-spawn.png' });
 
-  // Trigger real rocket/explosion blasts directly in front of player
+  // Trigger real Thunderbolt lightning arc + rocket blast detoning destructible corridor props
+  await page.evaluate(() => window.__ULG_QUAKE__.triggerLightningArc());
+  await page.waitForTimeout(200);
   const blast1 = await page.evaluate(() => window.__ULG_QUAKE__.triggerTestBlast());
   await page.waitForTimeout(450);
   await page.screenshot({ path: 'test-results/quake-02-blast-debris.png' });
 
   await page.evaluate(() => window.__ULG_QUAKE__.triggerTestBlast());
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(2600);
 
   const after = await page.evaluate(() => ({
     uncapturedErrors: window.__ULG_QUAKE__.uncapturedErrors,
     destructionStats: window.__ULG_QUAKE__.destructionStats,
+    propsStats: window.__ULG_QUAKE__.propsStats,
     physicsTelemetry: window.__ULG_QUAKE__.physicsTelemetry,
     crosshairMaterial: window.__ULG_QUAKE__.crosshairMaterial
   }));
@@ -50,12 +53,22 @@ test('ULG-Quake loads e1m1 with Gate 1-2 PBR materials, live WebGPU destruction,
 
   expect(after.uncapturedErrors).toEqual([]);
   expect(after.destructionStats.carvedCellCount).toBeGreaterThan(0);
+  expect(after.destructionStats.lightningArcCount).toBeGreaterThanOrEqual(1);
+  expect(after.propsStats.detonatedProps).toBeGreaterThanOrEqual(1);
   expect(after.physicsTelemetry.totalSpawned).toBeGreaterThan(0);
   expect(after.physicsTelemetry.totalBlastsInjected).toBeGreaterThanOrEqual(2);
+  expect(after.physicsTelemetry.solidWallCoupled).toBe(true);
+  expect(after.physicsTelemetry.lawGraph.operatorCount).toBeGreaterThanOrEqual(4);
   expect(Math.max(after.physicsTelemetry.fvm.peakTempK || 0, after.physicsTelemetry.fvm.maxTempK || 0)).toBeGreaterThan(350);
   expect(after.crosshairMaterial).not.toBeNull();
   expect(after.crosshairMaterial.rho0).toBeGreaterThan(0);
   await page.screenshot({ path: 'test-results/quake-03-crater-rubble.png' });
+
+  // Verify EM-Spectrum Thermal IR visor
+  await page.evaluate(() => window.__ULG_QUAKE__.setVisor('ir'));
+  await page.waitForTimeout(350);
+  await page.screenshot({ path: 'test-results/quake-04-thermal-visor.png' });
+  await page.evaluate(() => window.__ULG_QUAKE__.setVisor('vis'));
 
   expect(pageErrors, `pageErrors: ${pageErrors.join('\n')}`).toEqual([]);
   const fatalConsole = consoleErrors.filter((e) => !e.includes('favicon') && !e.includes('AudioContext'));

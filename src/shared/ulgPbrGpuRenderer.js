@@ -485,7 +485,9 @@ fn vs_shard(vin: ShardIn, @builtin(instance_index) iid: u32) -> ShardOut {
   var out: ShardOut;
   let p = particles[iid];
   let mass = p.pos_m.w;
-  if (!(mass > 1.0e-5) || p.pos_m.y > fu.sky_zenith.w + 0.5) {
+  let cam_dist = length(p.pos_m.xyz - fu.cam_pos_time.xyz);
+  // Skip shards right against the camera lens (keeps FPS explosion view readable)
+  if (!(mass > 1.0e-5) || p.pos_m.y > fu.sky_zenith.w + 0.5 || (fu.shadow_cfg.x < 0.5 && cam_dist < 1.15)) {
     out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     out.world_pos = vec3<f32>(0.0);
     out.world_nrm = vec3<f32>(0.0, 1.0, 0.0);
@@ -500,7 +502,7 @@ fn vs_shard(vin: ShardIn, @builtin(instance_index) iid: u32) -> ShardOut {
   let spin_rate = select(0.15, clamp(spd * 1.1, 0.6, 8.5), spd > 0.35);
   let rot = rot_axis_angle(axis, fi * 1.7 + fu.cam_pos_time.w * spin_rate * select(1.0, 0.08, spd < 0.25));
 
-  let rad = clamp(p.f2_r.w * 1.15, 0.08, 0.55);
+  let rad = clamp(p.f2_r.w * 0.85, 0.035, 0.45);
   let stretch = 1.0 + clamp(p.c0_mf.w, 0.0, 1.0) * clamp(spd * 0.08, 0.0, 0.85);
   let scaled = vec3<f32>(vin.local_pos.x, vin.local_pos.y * stretch, vin.local_pos.z) * rad;
   let wp = p.pos_m.xyz + rot * scaled;
@@ -537,8 +539,10 @@ fn fs_shard(inp: ShardOut) -> @location(0) vec4<f32> {
   let f_env = ulg_fresnel_schlick_rough(ndv, mat.pbr1.xyz, rough);
   let k_d = (vec3<f32>(1.0) - f_env) * (1.0 - metallic);
   col = col + k_d * albedo * ibl_diff * 0.78 + f_env * ibl_spec * (1.0 - rough * 0.3);
-  col = col + ulg_thermal_emission_lin(temp_k, 0.0);
-  col = em_sensor_map_rgb(col, temp_k, melt_f * 0.3, max(0.0, (temp_k - 1000.0) * 0.0008), 0.0, 0.0);
+  let shard_shade = 0.52 + 0.48 * max(0.0, dot(n, normalize(l + v)));
+  col = col + ulg_thermal_emission_lin(temp_k, 0.0) * 0.42 * shard_shade;
+  let em_temp = mix(max(293.15, temp_k * 0.48), temp_k, shard_shade);
+  col = em_sensor_map_rgb(col, em_temp, melt_f * 0.3, max(0.0, (temp_k - 1000.0) * 0.0008), 0.0, 0.0);
   return vec4<f32>(ulg_linear_to_srgb(ulg_aces_filmic(col)), 1.0);
 }
 `;
@@ -641,25 +645,25 @@ fn fs_vol(inp: VOut) -> @location(0) vec4<f32> {
       }
     }
 
-    let edge_lo = (wp - bmin) / max(vec3<f32>(0.1), fgrid.spacing_g.xyz);
-    let edge_hi = (bmax - wp) / max(vec3<f32>(0.1), fgrid.spacing_g.xyz);
-    let edge_fade = clamp(min(min(edge_lo.x, edge_lo.y), min(edge_lo.z, min(edge_hi.x, min(edge_hi.y, edge_hi.z)))), 0.0, 1.0);
+    let edge_lo = (wp - bmin) / max(vec3<f32>(0.2), fgrid.spacing_g.xyz * 2.2);
+    let edge_hi = (bmax - wp) / max(vec3<f32>(0.2), fgrid.spacing_g.xyz * 2.2);
+    let edge_fade = pow(clamp(min(min(edge_lo.x, edge_lo.y), min(edge_lo.z, min(edge_hi.x, min(edge_hi.y, edge_hi.z)))), 0.0, 1.0), 1.6);
 
-    let smoke = smoothstep(0.08, 0.95, smoke_acc) * edge_fade;
-    let hot_f = smoothstep(370.0, 950.0, temp_k) * edge_fade;
-    let density = (smoke * 0.24 + hot_f * 0.72) * fu.ground_col.w;
+    let smoke = smoothstep(0.18, 1.15, smoke_acc) * edge_fade;
+    let hot_f = smoothstep(520.0, 1450.0, temp_k) * edge_fade;
+    let density = (smoke * 0.20 + hot_f * 0.55) * fu.ground_col.w;
     if (density > 0.01) {
-      let em = ulg_planck_emission_lin(max(temp_k, 900.0)) * hot_f * 1.8;
-      let sc = vec3<f32>(0.52, 0.50, 0.48) * smoke * 0.28;
+      let em = ulg_planck_emission_lin(min(max(temp_k, 900.0), 2600.0)) * hot_f * 0.95;
+      let sc = vec3<f32>(0.45, 0.44, 0.42) * smoke * 0.22;
       var src_rgb = em + sc;
-      src_rgb = em_sensor_map_rgb(src_rgb, temp_k, 0.0, hot_f * 0.4, smoke * 0.2, 0.0);
-      let alpha_s = 1.0 - exp(-density * step_len * 0.34);
+      src_rgb = em_sensor_map_rgb(src_rgb, min(temp_k, 1600.0), 0.0, hot_f * 0.3, smoke * 0.15, 0.0);
+      let alpha_s = 1.0 - exp(-density * step_len * 0.22);
       acc_rgb = acc_rgb + trans * src_rgb * alpha_s;
       trans = trans * (1.0 - alpha_s);
-      if (trans < 0.05) { break; }
+      if (trans < 0.12) { break; }
     }
   }
-  let alpha = clamp(1.0 - trans, 0.0, 0.85);
+  let alpha = clamp(1.0 - trans, 0.0, 0.65);
   if (alpha < 0.01) { discard; }
   return vec4<f32>(ulg_linear_to_srgb(ulg_aces_filmic(acc_rgb)), alpha);
 }
@@ -1132,7 +1136,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
       curEmState = createDefaultEmSensorState();
       return curEmState;
     }
-    const resolved = resolveEmSensorPreset(presetKey);
+    const resolved = resolveEmSensorPreset(presetKey, { gain: presetKey === 'ir' ? 0.45 : 0.75 });
     if (resolved) curEmState = resolved;
     return curEmState;
   }
