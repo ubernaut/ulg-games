@@ -41,7 +41,7 @@ struct GameWorldParams {
 @group(0) @binding(1) var<storage, read> materials: array<UnifiedMatRow>;
 @group(0) @binding(2) var<storage, read> solid_occ: array<u32>;
 @group(0) @binding(3) var<storage, read_write> particles: array<UnifiedMpmParticle>;
-@group(0) @binding(4) var<storage, read> meta: array<UnifiedMpmMeta>;
+@group(0) @binding(4) var<storage, read> mpm_meta: array<UnifiedMpmMeta>;
 @group(0) @binding(5) var<storage, read_write> fluid_cells: array<UnifiedFluidCell>;
 @group(0) @binding(6) var<uniform> fgrid: ActiveGridHeader;
 
@@ -65,7 +65,7 @@ fn collide_and_blast_mpm(@builtin(global_invocation_id) gid: vec3<u32>) {
   let mass = p.pos_m.w;
   if (!(mass > 1.0e-5)) { return; }
 
-  let mt = meta[i];
+  let mt = mpm_meta[i];
   let mat_idx = min(mt.mat_id, max(1u, arrayLength(&materials)) - 1u);
   let mat = materials[mat_idx];
   let cp_mat = max(120.0, mat.thermo.z);
@@ -204,7 +204,7 @@ fn blast_fluid(@builtin(global_invocation_id) gid: vec3<u32>) {
   let p_cell = fgrid.origin_dt.xyz + (vec3<f32>(f32(ix), f32(iy), f32(iz)) + vec3<f32>(0.5)) * fgrid.spacing_g.xyz;
   let diff = p_cell - gp.blast_pos.xyz;
   let dist = length(diff);
-  let rad = max(0.5, gp.blast_pos.w);
+  let rad = max(max(0.5, gp.blast_pos.w), length(fgrid.spacing_g.xyz) * 1.15);
   if (dist >= rad) { return; }
 
   var fc = fluid_cells[ci];
@@ -216,18 +216,24 @@ fn blast_fluid(@builtin(global_invocation_id) gid: vec3<u32>) {
   let rho_new = clamp(fc.cons0.x + rho_add, 0.1, 20.0);
   let impulse = (gp.blast_cfg.y * falloff * 0.00018) * (dir + vec3<f32>(0.0, 0.45, 0.0));
   let mom_new = clamp(fc.cons0.yzw + impulse, vec3<f32>(-40.0), vec3<f32>(40.0));
-  let e_add = (gp.blast_cfg.z * falloff) / (vol * max(1.0, 2.0 + dist * dist));
-  let e_new = clamp(fc.cons1.x + e_add, 1.0e4, 8.0e6);
-  let cv = 717.5;
+  let h2_add = 0.015 * falloff;
+  let y_h2 = clamp((fc.cons1.w + h2_add) / rho_new, 0.0, 1.0);
+  let r_mix = mix(287.0, 4124.0, y_h2 * 0.25);
+  let cv = r_mix / 0.32;
   let vel = mom_new / rho_new;
-  let e_int = max(1.5e5, (e_new - 0.5 * rho_new * dot(vel, vel)) / rho_new);
-  let t_new = clamp(e_int / cv, 250.0, 3200.0);
-  let p_new = clamp(rho_new * 287.0 * t_new, 5.0e4, 1.5e7);
+  let ke = 0.5 * rho_new * dot(vel, vel);
+  let eff_vol = clamp(vol, 0.25, 4.0);
+  let e_add = (gp.blast_cfg.z * falloff) / (eff_vol * max(0.35, 0.45 + 0.04 * dist * dist));
+  let e_max = rho_new * cv * 2800.0 + ke;
+  let e_new = clamp(fc.cons1.x + rho_add * 896.875 * 293.15 + e_add, 1.0e4, e_max);
+  let e_int = max(1.5e5, (e_new - ke) / rho_new);
+  let t_new = clamp(e_int / cv, 250.0, 2800.0);
+  let p_new = clamp(rho_new * r_mix * t_new, 5.0e4, 1.5e7);
 
   fc.cons0 = vec4<f32>(rho_new, mom_new.x, mom_new.y, mom_new.z);
-  fc.cons1 = vec4<f32>(e_new, max(fc.cons1.y, 0.4 * falloff), fc.cons1.z, max(fc.cons1.w, 0.25 * falloff));
+  fc.cons1 = vec4<f32>(e_new, clamp(fc.cons1.y + 0.85 * falloff, 0.0, 2.5), fc.cons1.z, clamp(fc.cons1.w + h2_add, 0.0, 0.5));
   fc.prim = vec4<f32>(p_new, t_new, clamp(fc.prim.z + 0.65 * falloff, 0.0, 1.0), 1.0);
-  fc.aux.y = clamp(fc.aux.y + 0.15 * falloff, 0.0, 0.95);
+  // Leave fc.aux.y untouched (0.0): ULG2 FVM reserves aux.y > 0.25/0.5 for reactor/port HX cooling channels!
   fluid_cells[ci] = fc;
 }
 `;
@@ -240,7 +246,8 @@ export function buildAmbientGasFluidInit(gridDims, {
   const count = nx * ny * nz;
   const data = new Float32Array(count * 16);
   const rho = ambientPressurePa / (287.0 * ambientTempK);
-  const eTot = rho * 717.5 * ambientTempK;
+  // Match ULG2 `eval_ideal_gas_eos` (r_spec=287, gamma=1.32 => cv = 287 / 0.32 = 896.875)
+  const eTot = rho * 896.875 * ambientTempK;
   for (let i = 0; i < count; i += 1) {
     const o = i * 16;
     data[o + 0] = rho;
@@ -323,7 +330,7 @@ export function createUlgGamePhysicsWorld(device, {
   const fvmOp = createCompressibleMultiphaseFvmOperator(world, {
     substeps: 1,
     reactionMode: 0,
-    wallBcMask: 0x07 | 0x40, // Closed sides/bottom, open sky outflow top
+    wallBcMask: 0x07, // Closed reflective box (bit 6 open_sky_top hardcodes gamma=1.4 cv=717.5, incompatible with eosMode=1 gamma=1.32)
     cflAcousticCap: 450.0,
     darcyDragS: 0.0,
     outletPressurePa: 101325.0
@@ -554,10 +561,13 @@ export function createUlgGamePhysicsWorld(device, {
   let totalBlastsInjected = 0;
   let mpmReadPending = false;
   let fvmReadPending = false;
+  let forceNextFvmRead = false;
   let chemReadPending = false;
   let lastMpmTel = mpmOp.getTelemetry();
   let lastFvmTel = fvmOp.getTelemetry();
   let lastChemTel = chemOp ? chemOp.getTelemetry() : { ruleCount: 0, reactedMassKg: 0, heatReleasedJ: 0, gasEvolvedKg: 0, combustionPowerW: 0 };
+  let peakFvmTempK = ambientTempK;
+  let peakFvmPressurePa = 101325.0;
 
   function step(dtS = 1 / 60, { readTelemetry = false } = {}) {
     if (disposed) return;
@@ -633,7 +643,11 @@ export function createUlgGamePhysicsWorld(device, {
     }
 
     // 3. Canonical ULG2 Compressible Multiphase FVM operator
-    const fvmDone = fvmOp.encodeStep(encoder, world, clampedDt, { readTelemetry: doReadFvm });
+    // Always read FVM telemetry right after a blast (or retry next free step if a readback is already in flight)
+    if (blast) forceNextFvmRead = true;
+    const wantFvmRead = (doReadFvm || forceNextFvmRead) && !fvmReadPending;
+    const fvmDone = fvmOp.encodeStep(encoder, world, clampedDt, { readTelemetry: wantFvmRead });
+    if (fvmDone && forceNextFvmRead) forceNextFvmRead = false;
 
     // 4. Canonical ULG2 Gate 2 Chemistry operator
     let chemDone = null;
@@ -651,7 +665,13 @@ export function createUlgGamePhysicsWorld(device, {
     }
     if (fvmDone) {
       fvmReadPending = true;
-      fvmDone().then((tel) => { if (tel) lastFvmTel = tel; }).catch(() => {}).finally(() => { fvmReadPending = false; });
+      fvmDone().then((tel) => {
+        if (tel) {
+          lastFvmTel = tel;
+          if (tel.maxTempK > peakFvmTempK) peakFvmTempK = tel.maxTempK;
+          if (tel.maxPressurePa > peakFvmPressurePa) peakFvmPressurePa = tel.maxPressurePa;
+        }
+      }).catch(() => {}).finally(() => { fvmReadPending = false; });
     }
     if (chemDone) {
       chemReadPending = true;
@@ -667,7 +687,7 @@ export function createUlgGamePhysicsWorld(device, {
       activeEstimate: Math.min(mpmCapacity, totalSpawned),
       totalBlastsInjected,
       mpm: { ...lastMpmTel },
-      fvm: { ...lastFvmTel },
+      fvm: { ...lastFvmTel, peakTempK: peakFvmTempK, peakPressurePa: peakFvmPressurePa },
       chem: { ...lastChemTel }
     };
   }

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ULG-Quake — Destructible Materials &amp; WebGPU Multiphysics</title>
+  <link rel="icon" type="image/svg+xml" href="/quake-assets/icon.svg" />
+  <link rel="stylesheet" href="./src/quake/quake.css" />
+</head>
+<body>
+  <div id="loading">
+    <div class="loading-box">
+      <div class="loading-title">ULG-QUAKE</div>
+      <div id="loading-label">Loading pak0.pak &amp; initializing ULG2 WebGPU...</div>
+      <div id="loading-bar"><div id="loading-progress"></div></div>
+    </div>
+  </div>
+
+  <div id="ulg-hud" class="ulg-hud">
+    <div class="hud-head">
+      <span class="hud-badge">ULG2-QUAKE</span>
+      <a href="./index.html" class="hud-link">Hub</a>
+      <button id="hud-toggle" class="hud-btn-mini" title="Collapse/Expand">_</button>
+    </div>
+    <div id="hud-body" class="hud-body">
+      <div class="hud-section">
+        <div class="hud-label">Crosshair Material (Gate 1&ndash;2)</div>
+        <div id="mat-readout" class="hud-mono">Aim at surface...</div>
+      </div>
+      <div class="hud-section">
+        <div class="hud-label">ULG2 WebGPU Physics</div>
+        <div id="phys-readout" class="hud-mono">Initializing...</div>
+      </div>
+      <div class="hud-section hud-actions">
+        <select id="map-select" class="hud-select">
+          <option value="e1m1">e1m1 (Slipgate Complex)</option>
+          <option value="start">start (Introduction)</option>
+          <option value="spinev2">spinev2 (DM)</option>
+          <option value="rapture1">rapture1 (DM)</option>
+        </select>
+        <div class="hud-btn-row">
+          <button id="btn-arsenal" class="hud-btn">Arsenal (impulse 9)</button>
+          <button id="btn-blast" class="hud-btn hud-btn-accent">Test Blast</button>
+        </div>
+        <div class="hud-btn-row">
+          <button id="btn-reset" class="hud-btn">Reset Terrain</button>
+          <button id="btn-recenter" class="hud-btn">Recenter GPU</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/quake/main.js"></script>
+</body>
+</html>

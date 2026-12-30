@@ -1,0 +1,99 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  getQuakeMaterialBank,
+  getQuakeMaterialDestructionStats,
+  quakeToUlgPos,
+  resolveQuakeTextureMaterialKey,
+  ulgToQuakePos
+} from '../../src/quake/ulgQuakeMaterials.js';
+import {
+  createQuakeDestructionManager
+} from '../../src/quake/ulgQuakeDestruction.js';
+
+test('Quake BSP textures map deterministically to real ULG Gate 1-2 materials', () => {
+  assert.equal(resolveQuakeTextureMaterialKey('*lava1'), 'FeMgSiO4');
+  assert.equal(resolveQuakeTextureMaterialKey('*water2'), 'H2O');
+  assert.equal(resolveQuakeTextureMaterialKey('*slime0'), 'Na');
+  assert.equal(resolveQuakeTextureMaterialKey('metal1_1'), 'Fe');
+  assert.equal(resolveQuakeTextureMaterialKey('cop1_1'), 'Cu');
+  assert.equal(resolveQuakeTextureMaterialKey('woodflr1_2'), 'C10H14O5');
+  assert.equal(resolveQuakeTextureMaterialKey('wbrick1_4'), 'Al2FeSi4O13');
+  assert.equal(resolveQuakeTextureMaterialKey('window1_1'), 'SiO2');
+  assert.equal(resolveQuakeTextureMaterialKey('city1_7'), 'Ca3SiO5');
+  assert.equal(resolveQuakeTextureMaterialKey('goldkey'), 'Au');
+
+  const bank = getQuakeMaterialBank();
+  assert.ok(bank.count >= 16);
+});
+
+test('Quake <-> ULG coordinate transform round-trips cleanly', () => {
+  const offset = [480, -320, 64];
+  const qPt = [612.5, -180.25, 140.0];
+  const uPt = quakeToUlgPos(qPt, offset);
+  const back = ulgToQuakePos(uPt, offset);
+  for (let i = 0; i < 3; i += 1) {
+    assert.ok(Math.abs(back[i] - qPt[i]) < 1e-4, `axis ${i}: ${back[i]} vs ${qPt[i]}`);
+  }
+});
+
+test('ULG material destruction toughness orders metals above brittle stone/glass', () => {
+  const glass = getQuakeMaterialDestructionStats('window1_1');
+  const wood = getQuakeMaterialDestructionStats('woodflr1_2');
+  const brick = getQuakeMaterialDestructionStats('wbrick1_4');
+  const granite = getQuakeMaterialDestructionStats('stone1_1');
+  const steel = getQuakeMaterialDestructionStats('metal1_1');
+
+  assert.equal(glass.destructible, true);
+  assert.equal(getQuakeMaterialDestructionStats('*lava1').isLiquid, true);
+  assert.equal(getQuakeMaterialDestructionStats('*water1').destructible, false);
+  assert.equal(getQuakeMaterialDestructionStats('sky1').destructible, false);
+  assert.ok(steel.toughnessJPerM3 > granite.toughnessJPerM3, `steel=${steel.toughnessJPerM3} granite=${granite.toughnessJPerM3}`);
+  assert.ok(steel.toughnessJPerM3 > wood.toughnessJPerM3, `steel=${steel.toughnessJPerM3} wood=${wood.toughnessJPerM3}`);
+  assert.ok(brick.toughnessJPerM3 > 0 && glass.toughnessJPerM3 > 0);
+});
+
+test('Quake destruction manager carves interior surfaces & opens collision cavities', () => {
+  const mgr = createQuakeDestructionManager({ worldOriginOffsetQ: [0, 0, 0] });
+  mgr.setWorldBounds([-512, -512, -128], [512, 512, 256]);
+  let hidden = false;
+  let occPushed = false;
+  let spawned = 0;
+  let blasted = false;
+
+  mgr.setCallbacks({
+    onCarved() { occPushed = true; },
+    onSpawnDebris({ positions }) { spawned += positions.length; },
+    onBlastFluid() { blasted = true; }
+  });
+
+  const tri = new Float32Array([
+    100, -16, 0,
+    100, 16, 0,
+    100, 0, 32
+  ]);
+  mgr.registerSurfaceInstance({
+    mesh: { setVisibleAt(_id, vis) { if (!vis) hidden = true; } },
+    instanceId: 0,
+    texName: 'wbrick1_4',
+    positionsF32: tri
+  });
+
+  assert.equal(mgr.isPointCarved([100, 0, 16]), false);
+  const res = mgr.applyImpact({
+    posQ: [100, 0, 16],
+    radiusQ: 84,
+    blastEnergyJ: 5e5,
+    heatJ: 1.2e6,
+    peakPressurePa: 2.5e6,
+    weaponKind: 'explosion'
+  });
+
+  assert.ok(res.carvedCells >= 1, 'should carve at least 1 brick cell');
+  assert.equal(hidden, true, 'should hide carved BSP instance');
+  assert.equal(occPushed, true, 'should update GPU solid occupancy');
+  assert.ok(spawned >= 4, 'should spawn MPM debris particles');
+  assert.equal(blasted, true, 'should trigger FVM blast fluid injection');
+  assert.equal(mgr.isPointCarved([100, 0, 16]), true, 'collision cavity should open');
+  assert.equal(mgr.isPointCarved([-510, 0, 16]), false, 'outer hull must stay sealed');
+});

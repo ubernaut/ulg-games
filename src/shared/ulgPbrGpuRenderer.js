@@ -90,7 +90,7 @@ struct VIn {
   @location(0) pos: vec3<f32>,
   @location(1) nrm: vec3<f32>,
   @location(2) uv: vec2<f32>,
-  @location(3) meta: vec4<f32>, // x = mat_id, y = ao, z = temp_k, w = stress_ratio
+  @location(3) mat_info: vec4<f32>, // x = mat_id, y = ao, z = temp_k, w = stress_ratio
 };
 
 struct VOut {
@@ -98,7 +98,7 @@ struct VOut {
   @location(0) world_pos: vec3<f32>,
   @location(1) nrm: vec3<f32>,
   @location(2) uv: vec2<f32>,
-  @location(3) meta: vec4<f32>,
+  @location(3) mat_info: vec4<f32>,
 };
 
 fn hash21(p: vec2<f32>) -> f32 {
@@ -121,14 +121,14 @@ fn vs_solid(vin: VIn) -> VOut {
   out.world_pos = vin.pos;
   out.nrm = vin.nrm;
   out.uv = vin.uv;
-  out.meta = vin.meta;
+  out.mat_info = vin.mat_info;
   return out;
 }
 
 @fragment
 fn fs_solid(inp: VOut) -> @location(0) vec4<f32> {
   let n_mats = max(1u, arrayLength(&materials));
-  let m_idx = min(u32(max(0.0, round(inp.meta.x))), n_mats - 1u);
+  let m_idx = min(u32(max(0.0, round(inp.mat_info.x))), n_mats - 1u);
   let mat = materials[m_idx];
   let n = normalize(inp.nrm);
   let v = normalize(fu.cam_pos_time.xyz - inp.world_pos);
@@ -136,7 +136,7 @@ fn fs_solid(inp: VOut) -> @location(0) vec4<f32> {
 
   // Micro-surface procedural variation strictly preserving derived ULG albedo & roughness mean
   let tile_uv = floor(inp.uv * 8.0);
-  let micro = (hash21(tile_uv + vec2<f32>(inp.meta.x * 7.3, 1.9)) - 0.5) * 0.12;
+  let micro = (hash21(tile_uv + vec2<f32>(inp.mat_info.x * 7.3, 1.9)) - 0.5) * 0.12;
   let edge_u = min(fract(inp.uv.x), 1.0 - fract(inp.uv.x));
   let edge_v = min(fract(inp.uv.y), 1.0 - fract(inp.uv.y));
   let bevel = smoothstep(0.0, 0.045, min(edge_u, edge_v));
@@ -144,10 +144,10 @@ fn fs_solid(inp: VOut) -> @location(0) vec4<f32> {
   let metallic = clamp(mat.pbr0.w, 0.0, 1.0);
   let roughness = clamp(mat.pbr1.w + micro * 0.25, 0.06, 0.98);
   let f0_rgb = mat.pbr1.xyz;
-  let temp_k = inp.meta.z;
-  let stress = clamp(inp.meta.w, 0.0, 1.5);
+  let temp_k = inp.mat_info.z;
+  let stress = clamp(inp.mat_info.w, 0.0, 1.5);
   let t_melt = max(250.0, mat.thermo.x);
-  let ao = clamp(inp.meta.y, 0.25, 1.0);
+  let ao = clamp(inp.mat_info.y, 0.25, 1.0);
 
   // Ice vs liquid visual darkening for frozen H2O below T_melt (derived from ULG T_melt)
   if (t_melt < 300.0 && temp_k < t_melt) {
@@ -185,12 +185,12 @@ fn fs_solid(inp: VOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_translucent(inp: VOut) -> @location(0) vec4<f32> {
   let n_mats = max(1u, arrayLength(&materials));
-  let m_idx = min(u32(max(0.0, round(inp.meta.x))), n_mats - 1u);
+  let m_idx = min(u32(max(0.0, round(inp.mat_info.x))), n_mats - 1u);
   let mat = materials[m_idx];
   let t = fu.cam_pos_time.w;
   var n = normalize(inp.nrm);
   let t_melt = max(250.0, mat.thermo.x);
-  let is_liquid = inp.meta.z >= t_melt && t_melt < 350.0;
+  let is_liquid = inp.mat_info.z >= t_melt && t_melt < 350.0;
   if (is_liquid && abs(n.y) > 0.5) {
     let wx = sin(inp.world_pos.x * 2.1 + t * 2.4) * 0.06 + cos(inp.world_pos.z * 3.3 - t * 1.9) * 0.04;
     let wz = cos(inp.world_pos.z * 2.2 + t * 2.1) * 0.06 + sin(inp.world_pos.x * 2.9 + t * 1.7) * 0.04;
@@ -200,8 +200,9 @@ fn fs_translucent(inp: VOut) -> @location(0) vec4<f32> {
   let l = normalize(fu.sun_dir_mode.xyz);
   let ndv = max(0.0, dot(n, v));
   let f = ulg_fresnel_schlick(ndv, mat.pbr1.xyz);
-  var col = ulg_pbr_direct(n, v, l, mat.pbr0.xyz, mat.pbr1.xyz, 0.0, is_liquid ? 0.07 : 0.14, vec3<f32>(2.9, 2.75, 2.5));
-  col = col + ulg_pbr_env_hemi(n, v, mat.pbr0.xyz, mat.pbr1.xyz, 0.0, is_liquid ? 0.07 : 0.14, fu.sky_zenith.xyz, fu.sky_horizon.xyz, fu.ground_col.xyz);
+  let rough_tr = select(0.14, 0.07, is_liquid);
+  var col = ulg_pbr_direct(n, v, l, mat.pbr0.xyz, mat.pbr1.xyz, 0.0, rough_tr, vec3<f32>(2.9, 2.75, 2.5));
+  col = col + ulg_pbr_env_hemi(n, v, mat.pbr0.xyz, mat.pbr1.xyz, 0.0, rough_tr, fu.sky_zenith.xyz, fu.sky_horizon.xyz, fu.ground_col.xyz);
   let alpha = clamp(select(0.42, 0.56, !is_liquid) + f.r * 0.45, 0.25, 0.90);
   return vec4<f32>(ulg_linear_to_srgb(ulg_aces_filmic(col)), alpha);
 }
@@ -216,7 +217,7 @@ ${CAMERA_UNIFORM_WGSL}
 @group(0) @binding(0) var<uniform> fu: FrameUniforms;
 @group(0) @binding(1) var<storage, read> materials: array<UnifiedMatRow>;
 @group(0) @binding(2) var<storage, read> particles: array<UnifiedMpmParticle>;
-@group(0) @binding(3) var<storage, read> meta: array<UnifiedMpmMeta>;
+@group(0) @binding(3) var<storage, read> mpm_meta: array<UnifiedMpmMeta>;
 
 struct POut {
   @builtin(position) clip_pos: vec4<f32>,
@@ -256,7 +257,7 @@ fn vs_mpm(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) ->
   let up = normalize(cross(to_cam, right));
   let wp = center + (right * uv.x + up * uv.y) * rad;
 
-  let mt = meta[iid];
+  let mt = mpm_meta[iid];
   out.clip_pos = fu.view_proj * vec4<f32>(wp, 1.0);
   out.local_uv = uv;
   out.world_pos = wp;
@@ -353,41 +354,66 @@ fn fs_vol(inp: VOut) -> @location(0) vec4<f32> {
   }
   if (t_max <= hit.x) { discard; }
 
-  let steps = 28;
+  let steps = 32;
   let step_len = (t_max - hit.x) / f32(steps);
   var acc_rgb = vec3<f32>(0.0);
   var trans = 1.0;
 
-  let nx = fgrid.dims.x;
-  let ny = fgrid.dims.y;
-  let nz = fgrid.dims.z;
+  let nx = i32(fgrid.dims.x);
+  let ny = i32(fgrid.dims.y);
+  let nz = i32(fgrid.dims.z);
   let cell_inv = vec3<f32>(1.0) / max(vec3<f32>(1.0e-4), fgrid.spacing_g.xyz);
 
-  for (var s = 0; s < steps; s = s + 1) {
-    let t = hit.x + (f32(s) + 0.5) * step_len;
-    let wp = ro + rd * t;
-    let cpos = (wp - bmin) * cell_inv;
-    let ix = u32(clamp(floor(cpos.x), 0.0, f32(nx - 1u)));
-    let iy = u32(clamp(floor(cpos.y), 0.0, f32(ny - 1u)));
-    let iz = u32(clamp(floor(cpos.z), 0.0, f32(nz - 1u)));
-    let ci = (iz * ny + iy) * nx + ix;
-    let fc = fluid_cells[ci];
+  // Per-pixel hash jitter breaks raymarch banding into soft volumetric plumes
+  let jitter = fract(sin(dot(inp.pos.xy, vec2<f32>(12.9898, 78.233)) + fu.cam_pos_time.w * 3.17) * 43758.5453);
 
-    let temp_k = fc.prim.y;
-    let smoke = clamp(fc.aux.y * 2.2 + fc.cons1.y * 0.65, 0.0, 2.0);
-    let hot_f = smoothstep(380.0, 950.0, temp_k);
-    let density = (smoke * 0.42 + hot_f * 0.55) * fu.ground_col.w;
+  for (var s = 0; s < steps; s = s + 1) {
+    let t = hit.x + (f32(s) + jitter) * step_len;
+    let wp = ro + rd * t;
+    let uvw = (wp - bmin) * cell_inv - vec3<f32>(0.5);
+    let base = vec3<i32>(floor(uvw));
+    let frac = clamp(uvw - floor(uvw), vec3<f32>(0.0), vec3<f32>(1.0));
+
+    // Trilinear sample across the 8 surrounding FVM cell centers to eliminate voxel box edges
+    var temp_k = 0.0;
+    var smoke_acc = 0.0;
+    for (var dz = 0; dz <= 1; dz = dz + 1) {
+      let wz = select(1.0 - frac.z, frac.z, dz == 1);
+      let iz = u32(clamp(base.z + dz, 0, nz - 1));
+      for (var dy = 0; dy <= 1; dy = dy + 1) {
+        let wy = select(1.0 - frac.y, frac.y, dy == 1);
+        let iy = u32(clamp(base.y + dy, 0, ny - 1));
+        for (var dx = 0; dx <= 1; dx = dx + 1) {
+          let wx = select(1.0 - frac.x, frac.x, dx == 1);
+          let ix = u32(clamp(base.x + dx, 0, nx - 1));
+          let ci = (iz * u32(ny) + iy) * u32(nx) + ix;
+          let fc = fluid_cells[ci];
+          let w = wx * wy * wz;
+          temp_k = temp_k + fc.prim.y * w;
+          smoke_acc = smoke_acc + clamp(fc.cons1.y, 0.0, 2.0) * w;
+        }
+      }
+    }
+
+    // Soft edge fade near domain walls so open plumes never clip into flat rectangles
+    let edge_lo = (wp - bmin) / max(vec3<f32>(0.1), fgrid.spacing_g.xyz);
+    let edge_hi = (bmax - wp) / max(vec3<f32>(0.1), fgrid.spacing_g.xyz);
+    let edge_fade = clamp(min(min(edge_lo.x, edge_lo.y), min(edge_lo.z, min(edge_hi.x, min(edge_hi.y, edge_hi.z)))), 0.0, 1.0);
+
+    let smoke = smoothstep(0.08, 0.95, smoke_acc) * edge_fade;
+    let hot_f = smoothstep(370.0, 950.0, temp_k) * edge_fade;
+    let density = (smoke * 0.24 + hot_f * 0.72) * fu.ground_col.w;
     if (density > 0.01) {
-      let em = ulg_planck_emission_lin(max(temp_k, 850.0)) * hot_f * 1.4;
-      let sc = vec3<f32>(0.68, 0.70, 0.74) * smoke * 0.35;
+      let em = ulg_planck_emission_lin(max(temp_k, 900.0)) * hot_f * 1.8;
+      let sc = vec3<f32>(0.52, 0.50, 0.48) * smoke * 0.28;
       let src_rgb = em + sc;
-      let alpha_s = 1.0 - exp(-density * step_len * 0.45);
+      let alpha_s = 1.0 - exp(-density * step_len * 0.34);
       acc_rgb = acc_rgb + trans * src_rgb * alpha_s;
       trans = trans * (1.0 - alpha_s);
-      if (trans < 0.04) { break; }
+      if (trans < 0.05) { break; }
     }
   }
-  let alpha = clamp(1.0 - trans, 0.0, 0.92);
+  let alpha = clamp(1.0 - trans, 0.0, 0.85);
   if (alpha < 0.01) { discard; }
   return vec4<f32>(ulg_linear_to_srgb(ulg_aces_filmic(acc_rgb)), alpha);
 }
@@ -424,6 +450,10 @@ ${CAMERA_UNIFORM_WGSL}
 @vertex
 fn vs_occ(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
   return fu.view_proj * vec4<f32>(pos, 1.0);
+}
+@fragment
+fn fs_occ() -> @location(0) vec4<f32> {
+  return vec4<f32>(0.0);
 }
 `;
 
@@ -518,6 +548,11 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
       module: occMod,
       entryPoint: 'vs_occ',
       buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }]
+    },
+    fragment: {
+      module: occMod,
+      entryPoint: 'fs_occ',
+      targets: [{ format, writeMask: 0 }]
     },
     depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
     primitive: { topology: 'triangle-list', cullMode: 'none' }

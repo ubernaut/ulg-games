@@ -11,7 +11,7 @@ export async function initUlgWebGpu({
   optionalFeatures = ['shader-f16']
 } = {}) {
   const wanted = [...new Set([...requiredFeatures, ...optionalFeatures])];
-  const device = await requestCompatibleWebGpuDevice({
+  const raw = await requestCompatibleWebGpuDevice({
     label,
     requiredFeatures: wanted,
     optionalLimits: {
@@ -19,29 +19,32 @@ export async function initUlgWebGpu({
       maxBufferSize: 512 * 1024 * 1024
     }
   });
+  const device = raw?.device || raw;
+  const adapter = raw?.adapter || null;
 
   const lostState = { lost: false, info: null };
-  device.lost.then((info) => {
+  device.lost?.then((info) => {
     lostState.lost = true;
     lostState.info = info;
     console.warn(`[${label}] WebGPU device lost:`, info?.reason, info?.message);
   });
 
   const uncapturedErrors = [];
-  device.addEventListener('uncapturederror', (ev) => {
+  device.addEventListener?.('uncapturederror', (ev) => {
     const msg = ev?.error?.message || String(ev?.error || 'unknown');
     uncapturedErrors.push(msg);
     if (uncapturedErrors.length > 32) uncapturedErrors.shift();
     console.error(`[${label}] WebGPU uncaptured error:`, msg);
   });
 
-  const adapterInfo = device.adapterInfo
+  const rawInfo = adapter?.info || device.adapterInfo || null;
+  const adapterInfo = rawInfo
     ? {
-        vendor: device.adapterInfo.vendor || '',
-        architecture: device.adapterInfo.architecture || '',
-        device: device.adapterInfo.device || '',
-        description: device.adapterInfo.description || '',
-        isFallbackAdapter: Boolean(device.adapterInfo.isFallbackAdapter)
+        vendor: rawInfo.vendor || '',
+        architecture: rawInfo.architecture || '',
+        device: rawInfo.device || '',
+        description: rawInfo.description || '',
+        isFallbackAdapter: Boolean(rawInfo.isFallbackAdapter)
       }
     : null;
 

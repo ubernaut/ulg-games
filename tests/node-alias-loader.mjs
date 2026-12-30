@@ -4,14 +4,17 @@ import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 
 const ULG2_ROOT = '/home/cos/.cache/ulg-worktrees/ulg2';
-const PEERCOMPUTE_PKG = '/home/cos/projects/peercompute/peercompute/src/peercompute';
+const PEERCOMPUTE_ROOT = '/home/cos/projects/peercompute';
+const PEERCOMPUTE_PKG = join(PEERCOMPUTE_ROOT, 'peercompute/src/peercompute');
 
 const ALIAS_PREFIXES = [
   ['@ulg-core/', join(ULG2_ROOT, 'ulg-core') + '/'],
   ['@ulg-view/', join(ULG2_ROOT, 'ulg-view') + '/'],
   ['@ulg-gpu-abi/', join(ULG2_ROOT, 'ulg-gpu-abi') + '/'],
   ['@ulg/', ULG2_ROOT + '/'],
-  ['@peercompute/', PEERCOMPUTE_PKG + '/']
+  ['@peercompute-root/', PEERCOMPUTE_ROOT + '/'],
+  ['@peercompute/', PEERCOMPUTE_PKG + '/'],
+  ['@wllama/wllama/', join(PEERCOMPUTE_ROOT, 'node_modules/@wllama/wllama') + '/']
 ];
 
 const EXACT_ALIASES = new Map([
