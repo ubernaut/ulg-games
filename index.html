@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ULG2 Demo Games Suite</title>
+  <link rel="stylesheet" href="./src/hub/hub.css" />
+</head>
+<body>
+  <div class="hub-shell">
+    <header class="hub-header">
+      <div class="hub-brand">
+        <span class="hub-badge">ULG2</span>
+        <div>
+          <h1>Universal Law Graph &mdash; Demo Games</h1>
+          <p class="hub-sub">First-principles WebGPU materials, continuum MLS-MPM, compressible FVM, Gate 2 chemistry &amp; PeerCompute local AI.</p>
+        </div>
+      </div>
+      <div class="hub-status" id="cap-status">
+        <span class="status-dot" id="gpu-dot"></span>
+        <span id="gpu-label">Probing WebGPU...</span>
+      </div>
+    </header>
+
+    <main class="hub-grid">
+      <article class="game-card" data-game="quake">
+        <div class="card-accent accent-quake"></div>
+        <div class="card-body">
+          <div class="card-kicker">01 &middot; Ported Engine</div>
+          <h2>ULG-Quake</h2>
+          <p>Port of <code>mrdoob/three-quake</code> upgraded with ULG2 Gate 1&ndash;2 PBR materials on every BSP surface, destructible terrain carving live Quake collision, bonded MLS-MPM debris, and FVM blast waves.</p>
+          <ul class="card-specs">
+            <li>Real materials: Fe, Cu, Au, KAlSi3O8, C10H14O5, SiO2, H2O</li>
+            <li>Live weapon fracture, melting &amp; crater carving</li>
+            <li>Depth-occluded WebGPU MPM + FVM overlay</li>
+          </ul>
+          <a class="launch-btn" href="./quake.html?map=e1m1">Launch ULG-Quake</a>
+        </div>
+      </article>
+
+      <article class="game-card" data-game="voxelcraft">
+        <div class="card-accent accent-craft"></div>
+        <div class="card-body">
+          <div class="card-kicker">02 &middot; Ground-Up Native WebGPU</div>
+          <h2>ULG-Craft</h2>
+          <p>Chunked 3D voxel sandbox built natively on WebGPU Cook&ndash;Torrance GGX PBR with real geological strata, cantilever structural collapse, Stefan melting/freezing, magma quenching, and reactive Gate 2 chemistry.</p>
+          <ul class="card-specs">
+            <li>20 ULG Gate 1&ndash;2 elements &amp; compounds</li>
+            <li>Cantilever stress collapse &rarr; live MLS-MPM rubble</li>
+            <li>Na + H2O reactions, thermal torch &amp; blast charges</li>
+          </ul>
+          <a class="launch-btn" href="./voxelcraft.html">Launch ULG-Craft</a>
+        </div>
+      </article>
+
+      <article class="game-card" data-game="fortress">
+        <div class="card-accent accent-fortress"></div>
+        <div class="card-body">
+          <div class="card-kicker">03 &middot; ULG2 + PeerCompute Local AI</div>
+          <h2>ULG-Fortress</h2>
+          <p>3D cutaway Dwarf Fortress clone powered by ULG2 roof-span cave-in physics, flowing water/magma, and Gate 2 forge smelting &mdash; with 7 autonomous dwarves driven by real local LLM inference via PeerCompute.</p>
+          <ul class="card-specs">
+            <li>Interactive Z-level cutaway &amp; stress/thermal heatmaps</li>
+            <li>Real cave-ins, aquifers, magma chambers &amp; iron smelting</li>
+            <li>PeerCompute local GGUF/ONNX dwarf cognition &amp; chat</li>
+          </ul>
+          <a class="launch-btn" href="./fortress.html">Launch ULG-Fortress</a>
+        </div>
+      </article>
+    </main>
+
+    <footer class="hub-footer" id="hub-footer">
+      <span id="model-status">Checking local PeerCompute GGUF endpoint...</span>
+      <span>ULG2 branch: <code>aafda328</code> &middot; Native WebGPU + Strict Gate 1&ndash;2 Material Spine</span>
+    </footer>
+  </div>
+  <script type="module" src="./src/hub/hub.js"></script>
+</body>
+</html>

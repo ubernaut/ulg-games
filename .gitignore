@@ -1,0 +1,8 @@
+node_modules/
+dist/
+test-results/
+playwright-report/
+public/quake-assets/*.pak
+public/quake-assets/maps/
+.cache/
+*.log
