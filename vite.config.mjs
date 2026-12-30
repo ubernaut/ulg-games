@@ -167,6 +167,7 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 5178,
+    allowedHosts: ['.ts.net', 'fastbox.tail5c077c.ts.net', 'localhost', '127.0.0.1'],
     fs: {
       allow: [
         repoRoot,
