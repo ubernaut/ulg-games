@@ -1,11 +1,13 @@
-// Chunked 3D Voxel World with Real ULG2 Geological Strata & Structural State
+// Multi-Biome Chunked 3D Voxel World with Cellular Fluid/Magma Flow & Heat Diffusion
 // (`src/voxelcraft/voxelWorld.js`).
 //
-// `1 voxel = 1.0 m` SI. Per-voxel arrays store:
+// `1 voxel = 1.0 m` SI. World spans 6x6 chunks = 96 x 48 x 96 meters.
+// Per-voxel arrays store:
 //   - `matId` (`Uint8Array`: 0 = Air, 1..N = index + 1 into VOXELCRAFT_MATERIALS bank)
 //   - `tempK` (`Float32Array`: live voxel temperature in Kelvin)
-//   - `damage` (`Uint8Array`: 0..255 damage fraction)
-//   - `stress` (`Float32Array`: live cantilever structural stress ratio vs real ULG yield_sigma)
+//   - `damage` (`Uint8Array`: 0..255 progressive mining damage)
+//   - `stress` (`Float32Array`: live cantilever structural stress ratio vs ULG yield_sigma)
+//   - `flags` (`Uint8Array`: bit 0x01 = vitrified translucent glass for SiO2)
 
 import {
   VOXELCRAFT_MATERIALS,
@@ -14,17 +16,18 @@ import {
 } from '../shared/ulgMaterialLibrary.js';
 
 export const CHUNK_X = 16;
-export const CHUNK_Y = 40;
+export const CHUNK_Y = 48;
 export const CHUNK_Z = 16;
 export const CHUNK_VOL = CHUNK_X * CHUNK_Y * CHUNK_Z;
-export const SEA_LEVEL_Y = 18;
+export const SEA_LEVEL_Y = 20;
 
-// World spans 5x5 chunks = 80 x 40 x 80 meters
-export const WORLD_CHUNKS_X = 5;
-export const WORLD_CHUNKS_Z = 5;
-export const WORLD_SIZE_X = WORLD_CHUNKS_X * CHUNK_X;
-export const WORLD_SIZE_Y = CHUNK_Y;
-export const WORLD_SIZE_Z = WORLD_CHUNKS_Z * CHUNK_Z;
+export const WORLD_CHUNKS_X = 6;
+export const WORLD_CHUNKS_Z = 6;
+export const WORLD_SIZE_X = WORLD_CHUNKS_X * CHUNK_X; // 96
+export const WORLD_SIZE_Y = CHUNK_Y;                  // 48
+export const WORLD_SIZE_Z = WORLD_CHUNKS_Z * CHUNK_Z; // 96
+
+export const VOXEL_FLAG_VITRIFIED = 0x01;
 
 export const HOTBAR_MATERIAL_KEYS = Object.freeze([
   'KAlSi3O8',    // 1: Granite
@@ -33,8 +36,8 @@ export const HOTBAR_MATERIAL_KEYS = Object.freeze([
   'SiO2',        // 4: Silica Sand / Glass
   'H2O',         // 5: Water / Ice
   'Fe',          // 6: Forged Iron
-  'Cu',          // 7: Copper
-  'Au',          // 8: Gold
+  'Al2O3',       // 7: Refractory Alumina Brick
+  'Al',          // 8: Aluminum (Thermite w/ Fe2O3)
   'Na',          // 9: Reactive Sodium
   'FeMgSiO4'     // 10: Basalt / Magma
 ]);
@@ -87,9 +90,9 @@ function noise3(x, y, z, seed) {
 
 function fbm2(x, z, seed) {
   return (
-    noise2(x * 0.035, z * 0.035, seed) * 0.58 +
-    noise2(x * 0.08, z * 0.08, seed + 17) * 0.28 +
-    noise2(x * 0.16, z * 0.16, seed + 41) * 0.14
+    noise2(x * 0.032, z * 0.032, seed) * 0.56 +
+    noise2(x * 0.075, z * 0.075, seed + 17) * 0.28 +
+    noise2(x * 0.15, z * 0.15, seed + 41) * 0.16
   );
 }
 
@@ -98,70 +101,67 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
   // Voxel matId encoding: 0 = Air, 1..bank.count = bank.rows[matId - 1]
   const idOf = (key) => (bank.ids[key] ?? 0) + 1;
 
-  const idW = idOf('W');
-  const idGranite = idOf('KAlSi3O8');
-  const idBasalt = idOf('FeMgSiO4');
-  const idClay = idOf('Al2FeSi4O13');
-  const idLime = idOf('CaCO3');
-  const idSand = idOf('SiO2');
-  const idWood = idOf('C10H14O5');
-  const idCoal = idOf('C');
-  const idWater = idOf('H2O');
-  const idIronOre = idOf('Fe2O3');
-  const idIron = idOf('Fe');
-  const idCu = idOf('Cu');
-  const idAu = idOf('Au');
-  const idSn = idOf('Sn');
-  const idNa = idOf('Na');
+  const ids = {
+    W: idOf('W'),
+    granite: idOf('KAlSi3O8'),
+    basalt: idOf('FeMgSiO4'),
+    clay: idOf('Al2FeSi4O13'),
+    lime: idOf('CaCO3'),
+    concrete: idOf('Ca3SiO5'),
+    sand: idOf('SiO2'),
+    wood: idOf('C10H14O5'),
+    coal: idOf('C'),
+    water: idOf('H2O'),
+    ironOre: idOf('Fe2O3'),
+    iron: idOf('Fe'),
+    cu: idOf('Cu'),
+    au: idOf('Au'),
+    sn: idOf('Sn'),
+    pb: idOf('Pb'),
+    al: idOf('Al'),
+    na: idOf('Na'),
+    nacl: idOf('NaCl'),
+    al2o3: idOf('Al2O3'),
+    ti: idOf('Ti'),
+    ag: idOf('Ag'),
+    zn: idOf('Zn'),
+    sic: idOf('SiC'),
+    mgo: idOf('MgO'),
+    fuel: idOf('C8H18')
+  };
 
-  const matIds = new Uint8Array(WORLD_SIZE_X * WORLD_SIZE_Y * WORLD_SIZE_Z);
-  const tempsK = new Float32Array(WORLD_SIZE_X * WORLD_SIZE_Y * WORLD_SIZE_Z);
-  const damage = new Uint8Array(WORLD_SIZE_X * WORLD_SIZE_Y * WORLD_SIZE_Z);
-  const stress = new Float32Array(WORLD_SIZE_X * WORLD_SIZE_Y * WORLD_SIZE_Z);
+  const totalCells = WORLD_SIZE_X * WORLD_SIZE_Y * WORLD_SIZE_Z;
+  const matIds = new Uint8Array(totalCells);
+  const tempsK = new Float32Array(totalCells);
+  const damage = new Uint8Array(totalCells);
+  const stress = new Float32Array(totalCells);
+  const flags = new Uint8Array(totalCells);
   const dirtyChunks = new Set();
 
-  // Precompute real ULG cantilever span limits per voxel matId (in meters/blocks)
+  // Bounded cellular fluid & thermal frontiers (packed voxel index integers)
+  const fluidFrontier = new Set();
+  const heatFrontier = new Set();
+  const flowCooldown = new Map();
+  let flowStepParity = 0;
+
   const maxSpanByVoxelId = new Float32Array(bank.count + 1);
   for (let i = 0; i < bank.count; i += 1) {
     maxSpanByVoxelId[i + 1] = computeMaxCantileverSpanM(bank.rows[i], { gravityMs2: 9.81, voxelSizeM: 1.0 });
   }
-  // Granular sand/soil slump almost immediately if unsupported; adjust effective cohesion strictly by material class
-  const isGranular = (vId) => vId === idSand;
-  const isLiquidVoxel = (wx, wy, wz) => {
-    const m = getMat(wx, wy, wz);
-    if (m === 0) return false;
-    const row = bank.rows[m - 1];
-    const t = getTemp(wx, wy, wz);
-    return (m === idWater && t >= row.tMelt) || (m === idBasalt && t >= row.tMelt);
-  };
+  const isGranular = (vId) => vId === ids.sand;
 
   const idxOf = (x, y, z) => (z * WORLD_SIZE_Y + y) * WORLD_SIZE_X + x;
   const inBounds = (x, y, z) => x >= 0 && x < WORLD_SIZE_X && y >= 0 && y < WORLD_SIZE_Y && z >= 0 && z < WORLD_SIZE_Z;
-
-  function markChunkDirtyAt(x, z) {
-    const cx = Math.floor(x / CHUNK_X);
-    const cz = Math.floor(z / CHUNK_Z);
-    if (cx < 0 || cx >= WORLD_CHUNKS_X || cz < 0 || cz >= WORLD_CHUNKS_Z) return;
-    dirtyChunks.add(`${cx},${cz}`);
-    // Neighbor chunks if on boundary (face culling & AO)
-    if (x % CHUNK_X === 0 && cx > 0) dirtyChunks.add(`${cx - 1},${cz}`);
-    if (x % CHUNK_X === CHUNK_X - 1 && cx + 1 < WORLD_CHUNKS_X) dirtyChunks.add(`${cx + 1},${cz}`);
-    if (z % CHUNK_Z === 0 && cz > 0) dirtyChunks.add(`${cx},${cz - 1}`);
-    if (z % CHUNK_Z === CHUNK_Z - 1 && cz + 1 < WORLD_CHUNKS_Z) dirtyChunks.add(`${cx},${cz + 1}`);
-  }
-
-  function setVoxel(x, y, z, matId, tempK = 293.15) {
-    if (!inBounds(x, y, z)) return;
-    const idx = idxOf(x, y, z);
-    matIds[idx] = matId;
-    tempsK[idx] = tempK;
-    damage[idx] = 0;
-    stress[idx] = 0;
-    markChunkDirtyAt(x, z);
-  }
+  const unpackIdx = (idx) => {
+    const x = idx % WORLD_SIZE_X;
+    const tmp = (idx - x) / WORLD_SIZE_X;
+    const y = tmp % WORLD_SIZE_Y;
+    const z = (tmp - y) / WORLD_SIZE_Y;
+    return [x, y, z];
+  };
 
   function getMat(x, y, z) {
-    if (!inBounds(x, y, z)) return y < 0 ? idW : 0;
+    if (!inBounds(x, y, z)) return y < 0 ? ids.W : 0;
     return matIds[idxOf(x, y, z)];
   }
 
@@ -170,16 +170,41 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
     return tempsK[idxOf(x, y, z)];
   }
 
-  function setTemp(x, y, z, tK) {
+  function isGlassVoxel(x, y, z) {
+    if (!inBounds(x, y, z)) return false;
+    return (flags[idxOf(x, y, z)] & VOXEL_FLAG_VITRIFIED) !== 0;
+  }
+
+  function setVitrified(x, y, z, flag) {
     if (!inBounds(x, y, z)) return;
     const idx = idxOf(x, y, z);
-    tempsK[idx] = Math.max(100, Math.min(3600, tK));
+    if (flag) flags[idx] |= VOXEL_FLAG_VITRIFIED;
+    else flags[idx] &= ~VOXEL_FLAG_VITRIFIED;
+    markChunkDirtyAt(x, z);
+  }
+
+  function getDamage(x, y, z) {
+    if (!inBounds(x, y, z)) return 0;
+    return damage[idxOf(x, y, z)];
+  }
+
+  function setDamage(x, y, z, d) {
+    if (!inBounds(x, y, z)) return;
+    damage[idxOf(x, y, z)] = Math.max(0, Math.min(255, Math.round(d)));
     markChunkDirtyAt(x, z);
   }
 
   function getStress(x, y, z) {
     if (!inBounds(x, y, z)) return 0;
     return stress[idxOf(x, y, z)];
+  }
+
+  function isLiquidVoxel(wx, wy, wz) {
+    const m = getMat(wx, wy, wz);
+    if (m === 0) return false;
+    const row = bank.rows[m - 1];
+    const t = getTemp(wx, wy, wz);
+    return (m === ids.water && t >= row.tMelt) || (m === ids.basalt && t >= row.tMelt);
   }
 
   function isSolid(x, y, z) {
@@ -189,57 +214,156 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
     return true;
   }
 
+  function getBiomeAt(x, z) {
+    const dCaldera = Math.hypot(x - 66, z - 40);
+    if (dCaldera < 14) return { id: 'volcanic', name: 'Volcanic Basalt Caldera', ambientTempK: 332.0 };
+    const dLake = Math.hypot(x - 53, z - 45);
+    if (dLake < 15) return { id: 'basin', name: 'Silica Basin & Lake', ambientTempK: 295.0 };
+
+    const temp = noise2(x * 0.025 + 11.3, z * 0.025 - 7.1, seed + 501);
+    const moist = noise2(x * 0.028 - 4.7, z * 0.028 + 19.2, seed + 709);
+    if (temp < 0.34 || (x < 28 && z < 36)) {
+      return { id: 'alpine', name: 'Alpine Glacier', ambientTempK: 256.0 };
+    }
+    if (temp > 0.68 && moist < 0.42) {
+      return { id: 'volcanic', name: 'Volcanic Basalt Caldera', ambientTempK: 325.0 };
+    }
+    if (moist > 0.56) {
+      return { id: 'timber', name: 'Timber Highlands', ambientTempK: 289.0 };
+    }
+    return { id: 'foothills', name: 'Temperate Foothills', ambientTempK: 293.15 };
+  }
+
+  function markChunkDirtyAt(x, z) {
+    const cx = Math.floor(x / CHUNK_X);
+    const cz = Math.floor(z / CHUNK_Z);
+    if (cx < 0 || cx >= WORLD_CHUNKS_X || cz < 0 || cz >= WORLD_CHUNKS_Z) return;
+    dirtyChunks.add(`${cx},${cz}`);
+    if (x % CHUNK_X === 0 && cx > 0) dirtyChunks.add(`${cx - 1},${cz}`);
+    if (x % CHUNK_X === CHUNK_X - 1 && cx + 1 < WORLD_CHUNKS_X) dirtyChunks.add(`${cx + 1},${cz}`);
+    if (z % CHUNK_Z === 0 && cz > 0) dirtyChunks.add(`${cx},${cz - 1}`);
+    if (z % CHUNK_Z === CHUNK_Z - 1 && cz + 1 < WORLD_CHUNKS_Z) dirtyChunks.add(`${cx},${cz + 1}`);
+  }
+
+  function scheduleNeighbors(x, y, z) {
+    const dirs = [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    for (const [dx, dy, dz] of dirs) {
+      const nx = x + dx, ny = y + dy, nz = z + dz;
+      if (!inBounds(nx, ny, nz)) continue;
+      const nIdx = idxOf(nx, ny, nz);
+      const m = matIds[nIdx];
+      const t = tempsK[nIdx];
+      if ((m === ids.water && t >= 273.15) || (m === ids.basalt && t >= bank.rows[ids.basalt - 1].tMelt)) {
+        if (fluidFrontier.size < 2500) fluidFrontier.add(nIdx);
+      }
+      if (t > 360.0 && heatFrontier.size < 2500) {
+        heatFrontier.add(nIdx);
+      }
+    }
+  }
+
+  function setVoxel(x, y, z, matId, tempK = 293.15, { vitrified = false, trackFrontier = true } = {}) {
+    if (!inBounds(x, y, z)) return;
+    const idx = idxOf(x, y, z);
+    matIds[idx] = matId;
+    tempsK[idx] = tempK;
+    damage[idx] = 0;
+    stress[idx] = 0;
+    flags[idx] = vitrified ? VOXEL_FLAG_VITRIFIED : 0;
+    markChunkDirtyAt(x, z);
+    if (trackFrontier) scheduleNeighbors(x, y, z);
+  }
+
+  function setTemp(x, y, z, tK) {
+    if (!inBounds(x, y, z)) return;
+    const idx = idxOf(x, y, z);
+    const nextT = Math.max(100, Math.min(3600, tK));
+    tempsK[idx] = nextT;
+    markChunkDirtyAt(x, z);
+    if (nextT > 360.0 && heatFrontier.size < 2500) heatFrontier.add(idx);
+    if ((matIds[idx] === ids.water && nextT >= 273.15) || (matIds[idx] === ids.basalt && nextT >= bank.rows[ids.basalt - 1].tMelt)) {
+      if (fluidFrontier.size < 2500) fluidFrontier.add(idx);
+    }
+  }
+
   function generate() {
     tempsK.fill(293.15);
     matIds.fill(0);
     stress.fill(0);
     damage.fill(0);
+    flags.fill(0);
+    fluidFrontier.clear();
+    heatFrontier.clear();
 
     const heights = new Int32Array(WORLD_SIZE_X * WORLD_SIZE_Z);
 
     for (let z = 0; z < WORLD_SIZE_Z; z += 1) {
       for (let x = 0; x < WORLD_SIZE_X; x += 1) {
+        const biome = getBiomeAt(x, z);
         const hNorm = fbm2(x, z, seed);
-        // Sculpt a scenic basin lake near center-east and a rocky cliff overlooking it
-        const dLake = Math.hypot(x - 46, z - 40);
-        const lakeDip = dLake < 14 ? Math.cos((dLake / 14) * Math.PI * 0.5) * 6.5 : 0;
-        const dRidge = Math.hypot(x - 24, z - 36);
-        const ridgeLift = dRidge < 16 ? Math.cos((dRidge / 16) * Math.PI * 0.5) * 6.0 : 0;
-        const surfaceY = Math.max(8, Math.min(30, Math.round(16 + hNorm * 11 - lakeDip + ridgeLift)));
+        const dLake = Math.hypot(x - 53, z - 45);
+        const lakeDip = dLake < 13 ? Math.cos((dLake / 13) * Math.PI * 0.5) * 7.5 : 0;
+        const dOutpost = Math.hypot(x - 46, z - 55);
+        const flatBlend = dOutpost < 9 ? Math.max(0, 1 - dOutpost / 9) : 0;
+        const alpineBoost = biome.id === 'alpine' ? 6.5 : 0;
+        const calderaLift = Math.hypot(x - 66, z - 40) < 13 ? 4.5 : 0;
+
+        let surfaceY = Math.round(18 + hNorm * 11 - lakeDip + alpineBoost + calderaLift);
+        if (flatBlend > 0) {
+          surfaceY = Math.round(lerp(surfaceY, SEA_LEVEL_Y + 1, flatBlend));
+        }
+        surfaceY = Math.max(8, Math.min(35, surfaceY));
         heights[z * WORLD_SIZE_X + x] = surfaceY;
 
         for (let y = 0; y <= surfaceY; y += 1) {
-          let m = idGranite;
-          let t = 293.15;
+          let m = ids.granite;
+          let t = biome.ambientTempK;
           if (y === 0) {
-            m = idW; // Tungsten bedrock
+            m = ids.W; // Tungsten bedrock
+            t = 310.0;
           } else if (y <= 5) {
-            m = idBasalt;
-          } else if (y <= 12) {
-            const vein = noise3(x * 0.22, y * 0.25, z * 0.22, seed + 91);
-            if (vein > 0.78) m = idIronOre;
-            else if (vein < 0.20) m = idCoal;
-            else if (noise3(x * 0.28, y * 0.28, z * 0.28, seed + 137) > 0.84) m = idCu;
-            else if (y <= 6 && noise3(x * 0.31, y * 0.31, z * 0.31, seed + 211) > 0.86) m = idAu;
-            else m = idGranite;
+            m = ids.basalt;
+          } else if (y <= 14) {
+            const vein = noise3(x * 0.22, y * 0.24, z * 0.22, seed + 91);
+            const v2 = noise3(x * 0.27, y * 0.27, z * 0.27, seed + 137);
+            const v3 = noise3(x * 0.30, y * 0.30, z * 0.30, seed + 211);
+            if (vein > 0.77) m = ids.ironOre;
+            else if (vein < 0.21) m = ids.coal;
+            else if (v2 > 0.85) m = ids.cu;
+            else if (v2 < 0.14) m = ids.zn;
+            else if (y <= 9 && v3 > 0.86) m = ids.ti;
+            else if (y <= 7 && v3 < 0.13) m = ids.au;
+            else if (y <= 11 && noise3(x * 0.32, y * 0.32, z * 0.32, seed + 277) > 0.88) m = ids.ag;
+            else m = ids.granite;
           } else if (y < surfaceY - 2) {
-            const sn = noise3(x * 0.25, y * 0.25, z * 0.25, seed + 55);
-            m = sn > 0.82 ? idSn : (y % 5 === 0 ? idLime : idGranite);
+            const sn = noise3(x * 0.24, y * 0.24, z * 0.24, seed + 55);
+            if (biome.id === 'volcanic') m = sn > 0.82 ? ids.al2o3 : (sn < 0.16 ? ids.mgo : ids.basalt);
+            else m = sn > 0.83 ? ids.sn : (y % 5 === 0 ? ids.lime : ids.granite);
           } else if (y < surfaceY) {
-            m = surfaceY <= SEA_LEVEL_Y + 1 ? idSand : idClay;
+            if (biome.id === 'volcanic') m = ids.basalt;
+            else if (surfaceY <= SEA_LEVEL_Y + 1 || biome.id === 'basin') m = ids.sand;
+            else m = ids.clay;
           } else {
-            m = surfaceY <= SEA_LEVEL_Y + 1 ? idSand : (surfaceY >= 27 ? idWater : idClay);
-            if (surfaceY >= 27) t = 255.0; // High-altitude frozen ice (H2O below T_melt)
+            if (biome.id === 'alpine' && surfaceY >= 26) {
+              m = ids.water;
+              t = 252.0; // Frozen glacier cap
+            } else if (biome.id === 'volcanic') {
+              m = ids.basalt;
+            } else if (surfaceY <= SEA_LEVEL_Y + 1 || biome.id === 'basin') {
+              const shoreSalt = noise2(x * 0.35, z * 0.35, seed + 613);
+              m = shoreSalt > 0.88 ? ids.nacl : (shoreSalt < 0.08 ? ids.na : ids.sand);
+            } else {
+              m = ids.clay;
+            }
           }
 
-          // Carve underground caves & deep magma pool
-          if (y >= 2 && y <= 13 && y < surfaceY - 3) {
-            const cave = noise3(x * 0.14, y * 0.18, z * 0.14, seed + 303);
+          // 3D underground cave networks + deep magma rivers
+          if (y >= 2 && y <= 14 && y < surfaceY - 3) {
+            const cave = noise3(x * 0.13, y * 0.17, z * 0.13, seed + 303);
             if (cave > 0.72) {
               if (y <= 4) {
-                m = idBasalt;
-                t = 1560.0; // Real molten basalt magma above T_melt (1570K/1560K glowing!)
-                t = 1660.0;
+                m = ids.basalt;
+                t = 1690.0;
               } else {
                 m = 0;
               }
@@ -247,61 +371,110 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
           }
 
           if (m !== 0) {
-            matIds[idxOf(x, y, z)] = m;
-            tempsK[idxOf(x, y, z)] = t;
+            const idx = idxOf(x, y, z);
+            matIds[idx] = m;
+            tempsK[idx] = t;
           }
         }
 
-        // Fill lake basin with liquid H2O up to SEA_LEVEL_Y
+        // Fill basin lake with clear liquid H2O up to SEA_LEVEL_Y
         for (let y = surfaceY + 1; y <= SEA_LEVEL_Y; y += 1) {
-          matIds[idxOf(x, y, z)] = idWater;
-          tempsK[idxOf(x, y, z)] = 290.0;
+          const idx = idxOf(x, y, z);
+          matIds[idx] = ids.water;
+          tempsK[idx] = 290.0;
         }
       }
     }
 
-    // Place a visible surface magma vent on the eastern rocky ledge so thermal/quench beauty is right in view!
-    for (let dz = -2; dz <= 2; dz += 1) {
-      for (let dx = -2; dx <= 2; dx += 1) {
-        if (dx * dx + dz * dz <= 5) {
-          const vx = 58 + dx, vz = 38 + dz;
+    // Volcanic Magma Vent on NE ridge visible from spawn across the lake
+    for (let dz = -3; dz <= 3; dz += 1) {
+      for (let dx = -3; dx <= 3; dx += 1) {
+        const d2 = dx * dx + dz * dz;
+        if (d2 <= 9) {
+          const vx = 65 + dx, vz = 41 + dz;
           const vy = heights[vz * WORLD_SIZE_X + vx];
-          setVoxel(vx, vy, vz, idBasalt, 1720.0);
-          setVoxel(vx, vy - 1, vz, idBasalt, 1760.0);
+          if (d2 <= 4) {
+            setVoxel(vx, vy, vz, ids.basalt, 1740.0, { trackFrontier: false });
+            setVoxel(vx, vy - 1, vz, ids.basalt, 1780.0, { trackFrontier: false });
+            heatFrontier.add(idxOf(vx, vy, vz));
+            fluidFrontier.add(idxOf(vx, vy, vz));
+          } else {
+            setVoxel(vx, vy, vz, ids.al2o3, 520.0, { trackFrontier: false });
+          }
         }
       }
     }
 
-    // Build an inviting starter showcase cliff-arch + metal/wood bridge beside spawn
-    for (let i = 0; i < 8; i += 1) {
-      setVoxel(34 + i, 24, 34, idGranite, 293.15);
-      setVoxel(34 + i, 24, 35, idGranite, 293.15);
-      if (i < 4) setVoxel(34 + i, 25, 34, idCu, 293.15);
-      if (i >= 4) setVoxel(34 + i, 25, 34, idIron, 293.15);
+    // Showcase Cantilever Arch jutting over western lake edge (40..47, 26, 42..43)
+    const archBase = Math.min(SEA_LEVEL_Y, heights[42 * WORLD_SIZE_X + 40]);
+    for (let y = archBase; y <= 25; y += 1) {
+      setVoxel(40, y, 42, ids.granite, 293.15, { trackFrontier: false });
+      setVoxel(40, y, 43, ids.granite, 293.15, { trackFrontier: false });
     }
-    setVoxel(34, 21, 34, idGranite); setVoxel(34, 22, 34, idGranite); setVoxel(34, 23, 34, idGranite);
-    setVoxel(34, 21, 35, idGranite); setVoxel(34, 22, 35, idGranite); setVoxel(34, 23, 35, idGranite);
+    for (let i = 0; i < 8; i += 1) {
+      setVoxel(40 + i, 26, 42, ids.granite, 293.15, { trackFrontier: false });
+      setVoxel(40 + i, 26, 43, ids.granite, 293.15, { trackFrontier: false });
+      setVoxel(40 + i, 27, 42, i < 4 ? ids.cu : ids.iron, 293.15, { trackFrontier: false });
+    }
 
-    // Plant procedural timber wood trees (`C10H14O5`)
+    // Starter Refractory Blast Furnace on a solid concrete pad in front of spawn (50..52, 21..24, 50..52)
+    for (let z = 49; z <= 53; z += 1) {
+      for (let x = 49; x <= 53; x += 1) {
+        for (let y = 16; y <= SEA_LEVEL_Y; y += 1) {
+          setVoxel(x, y, z, ids.concrete, 293.15, { trackFrontier: false });
+        }
+        // Clear headroom above pad
+        for (let y = SEA_LEVEL_Y + 1; y <= SEA_LEVEL_Y + 6; y += 1) {
+          setVoxel(x, y, z, 0, 293.15, { trackFrontier: false });
+        }
+      }
+    }
+    const fy = SEA_LEVEL_Y + 1;
+    for (let dy = 0; dy <= 3; dy += 1) {
+      for (let dz = 0; dz <= 2; dz += 1) {
+        for (let dx = 0; dx <= 2; dx += 1) {
+          const isEdge = dx === 0 || dx === 2 || dz === 0 || dz === 2;
+          const x = 50 + dx, y = fy + dy, z = 50 + dz;
+          if (dx === 1 && dz === 1 && dy === 0) {
+            setVoxel(x, y, z, ids.coal, 1360.0, { trackFrontier: false });
+            heatFrontier.add(idxOf(x, y, z));
+          } else if (dx === 1 && dz === 1 && dy === 1) {
+            setVoxel(x, y, z, 0, 920.0, { trackFrontier: false });
+          } else if (dx === 1 && dz === 2 && (dy === 1 || dy === 0)) {
+            // Vitrified SiO2 translucent glass viewing window facing spawn
+            setVoxel(x, y, z, ids.sand, 460.0, { vitrified: true, trackFrontier: false });
+          } else if (isEdge && !(dx === 1 && dz === 1 && dy === 3)) {
+            setVoxel(x, y, z, (dx + dy + dz) % 2 === 0 ? ids.al2o3 : ids.mgo, 360.0, { trackFrontier: false });
+          }
+        }
+      }
+    }
+    // Keep one exposed ore + fuel cache beside the furnace
+    setVoxel(53, fy, 51, ids.ironOre, 293.15, { trackFrontier: false });
+    setVoxel(53, fy, 52, ids.al, 293.15, { trackFrontier: false });
+    setVoxel(49, fy, 51, ids.fuel, 293.15, { trackFrontier: false });
+
+    // Plant procedural timber wood trees (`C10H14O5`) avoiding outpost/lake/caldera
     for (let z = 6; z < WORLD_SIZE_Z - 6; z += 7) {
       for (let x = 6; x < WORLD_SIZE_X - 6; x += 7) {
         const jx = x + Math.floor(hash2(x, z, seed + 7) * 4);
         const jz = z + Math.floor(hash2(x, z, seed + 13) * 4);
-        if (Math.hypot(jx - 36, jz - 36) < 8 || Math.hypot(jx - 58, jz - 38) < 6) continue;
+        if (Math.hypot(jx - 48, jz - 52) < 9 || Math.hypot(jx - 43, jz - 42) < 7 || Math.hypot(jx - 65, jz - 41) < 10) continue;
+        const biome = getBiomeAt(jx, jz);
+        if (biome.id === 'volcanic') continue;
         const gy = heights[jz * WORLD_SIZE_X + jx];
-        if (gy <= SEA_LEVEL_Y + 1 || gy >= 26) continue;
-        const trunkH = 4 + Math.floor(hash2(jx, jz, seed + 29) * 2);
+        if (gy <= SEA_LEVEL_Y + 1 || gy >= 31) continue;
+        const trunkH = (biome.id === 'timber' ? 5 : 4) + Math.floor(hash2(jx, jz, seed + 29) * 3);
         for (let ty = 1; ty <= trunkH; ty += 1) {
-          setVoxel(jx, gy + ty, jz, idWood, 293.15);
+          setVoxel(jx, gy + ty, jz, ids.wood, 293.15, { trackFrontier: false });
         }
-        // Timber canopy blocks
         for (let cy = trunkH - 1; cy <= trunkH + 1; cy += 1) {
           const rad = cy === trunkH + 1 ? 1 : 2;
           for (let dz = -rad; dz <= rad; dz += 1) {
             for (let dx = -rad; dx <= rad; dx += 1) {
               if (Math.abs(dx) === rad && Math.abs(dz) === rad && rad === 2) continue;
               if (getMat(jx + dx, gy + cy, jz + dz) === 0) {
-                setVoxel(jx + dx, gy + cy, jz + dz, idWood, 293.15);
+                setVoxel(jx + dx, gy + cy, jz + dz, ids.wood, 293.15, { trackFrontier: false });
               }
             }
           }
@@ -317,24 +490,157 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
   }
 
   /**
-   * Evaluate bounded local structural cantilever stress around `(cx, cy, cz)`.
-   * Unsupported blocks exceeding their real ULG Gate 1-2 flexural cantilever span fail and are returned
-   * so the physics bridge detaches them into live bonded MLS-MPM continuum rubble!
+   * Bounded cellular fluid flow (`H2O` leveling/downflow, molten `FeMgSiO4` slower flow + quench)
+   * and solid thermal conduction weighted by ULG `kTh / (rho0 * cp)`.
    */
+  function stepCellularFluidsAndHeat(onEvent = null, { maxUpdates = 90 } = {}) {
+    flowStepParity = (flowStepParity + 1) & 1;
+    let flowEvents = 0;
+    let quenchEvents = 0;
+    let heatUpdates = 0;
+    const dirs4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const dirs6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
+    const fluidBatch = [...fluidFrontier].slice(0, maxUpdates);
+    for (const idx of fluidBatch) {
+      fluidFrontier.delete(idx);
+      const [x, y, z] = unpackIdx(idx);
+      if (!inBounds(x, y, z)) continue;
+      const m = matIds[idx];
+      const t = tempsK[idx];
+      const isWater = m === ids.water && t >= 273.15;
+      const basaltMelt = bank.rows[ids.basalt - 1].tMelt;
+      const isMagma = m === ids.basalt && t >= basaltMelt;
+      if (!isWater && !isMagma) continue;
+
+      if (isMagma && flowStepParity === 0) {
+        fluidFrontier.add(idx);
+        continue;
+      }
+
+      const cd = flowCooldown.get(idx) || 0;
+      if (cd > 0) {
+        flowCooldown.set(idx, cd - 1);
+        fluidFrontier.add(idx);
+        continue;
+      }
+
+      // Check immediate magma <-> water quenching
+      let quenched = false;
+      for (const [dx, dy, dz] of dirs6) {
+        const nx = x + dx, ny = y + dy, nz = z + dz;
+        if (!inBounds(nx, ny, nz)) continue;
+        const nIdx = idxOf(nx, ny, nz);
+        const nm = matIds[nIdx];
+        const nt = tempsK[nIdx];
+        if ((isMagma && nm === ids.water && nt >= 273.15) || (isWater && nm === ids.basalt && nt >= basaltMelt)) {
+          const mx = isMagma ? x : nx;
+          const my = isMagma ? y : ny;
+          const mz = isMagma ? z : nz;
+          setTemp(mx, my, mz, 620.0);
+          quenchEvents += 1;
+          onEvent?.({ type: 'quench', x: mx, y: my, z: mz });
+          quenched = true;
+          break;
+        }
+        if (isMagma && (nm === ids.wood || nm === ids.coal || nm === ids.fuel)) {
+          onEvent?.({ type: 'ignite', x: nx, y: ny, z: nz, matId: nm });
+        }
+      }
+      if (quenched) continue;
+
+      // Try flowing straight down into empty air
+      let moved = false;
+      if (y > 1 && getMat(x, y - 1, z) === 0) {
+        setVoxel(x, y - 1, z, m, Math.max(isMagma ? basaltMelt + 20 : 288, t - (isMagma ? 8 : 0)));
+        setVoxel(x, y, z, 0, 293.15);
+        flowEvents += 1;
+        onEvent?.({ type: 'flow', x: x, y: y - 1, z: z, prevX: x, prevY: y, prevZ: z, isMagma });
+        moved = true;
+      } else {
+        // Lateral spread onto lower drop or open neighbor cell
+        const start = (x + z + flowStepParity) & 3;
+        for (let k = 0; k < 4; k += 1) {
+          const [dx, dz] = dirs4[(start + k) & 3];
+          const nx = x + dx, nz = z + dz;
+          if (!inBounds(nx, y, nz) || getMat(nx, y, nz) !== 0) continue;
+          const hasDrop = y > 1 && getMat(nx, y - 1, nz) === 0;
+          const hasSupportBelow = y > 0 && getMat(x, y - 1, z) !== 0;
+          if (hasDrop || hasSupportBelow) {
+            setVoxel(nx, y, nz, m, Math.max(isMagma ? basaltMelt + 10 : 288, t - (isMagma ? 14 : 0)));
+            if (hasDrop) {
+              setVoxel(x, y, z, 0, 293.15);
+            } else {
+              // Leveling step: stop infinite sprawl by imposing short cooldown
+              flowCooldown.set(idxOf(nx, y, nz), isMagma ? 3 : 2);
+            }
+            flowEvents += 1;
+            onEvent?.({ type: 'flow', x: nx, y, z: nz, prevX: x, prevY: y, prevZ: z, isMagma });
+            moved = true;
+            break;
+          }
+        }
+      }
+      if (!moved) flowCooldown.delete(idx);
+    }
+
+    // Bounded thermal conduction weighted by real ULG diffusivity alpha = kTh / (rho0 * cp)
+    const heatBatch = [...heatFrontier].slice(0, maxUpdates);
+    for (const idx of heatBatch) {
+      heatFrontier.delete(idx);
+      const [x, y, z] = unpackIdx(idx);
+      if (!inBounds(x, y, z)) continue;
+      const m = matIds[idx];
+      if (m === 0) continue;
+      const tSrc = tempsK[idx];
+      if (tSrc <= 345.0) continue;
+      const row = bank.rows[m - 1];
+      const diff = Math.max(0.015, Math.min(0.28, (row.kTh / Math.max(1e5, row.rho0 * row.cp)) * 18000));
+      let stillHot = false;
+      for (const [dx, dy, dz] of dirs6) {
+        const nx = x + dx, ny = y + dy, nz = z + dz;
+        if (!inBounds(nx, ny, nz)) continue;
+        const nIdx = idxOf(nx, ny, nz);
+        const nm = matIds[nIdx];
+        if (nm === 0) continue;
+        const nRow = bank.rows[nm - 1];
+        const tDst = tempsK[nIdx];
+        if (tSrc > tDst + 18.0) {
+          // Insulate refractory Al2O3/MgO naturally using their low thermal diffusivity
+          const nDiff = Math.max(0.01, Math.min(0.24, (nRow.kTh / Math.max(1e5, nRow.rho0 * nRow.cp)) * 18000));
+          const kEff = Math.min(0.22, 0.5 * (diff + nDiff));
+          const delta = (tSrc - tDst) * kEff * 0.25;
+          if (delta > 2.5) {
+            tempsK[nIdx] = Math.min(2800, tDst + delta);
+            heatUpdates += 1;
+            if (tempsK[nIdx] > 380 && heatFrontier.size < 2500) heatFrontier.add(nIdx);
+            if ((nm === ids.wood || nm === ids.coal || nm === ids.fuel) && tempsK[nIdx] >= 560) {
+              onEvent?.({ type: 'ignite', x: nx, y: ny, z: nz, matId: nm });
+            }
+          }
+          stillHot = true;
+        }
+      }
+      if (stillHot && tSrc > 360 && heatFrontier.size < 2500) {
+        heatFrontier.add(idx);
+      }
+    }
+
+    return { flowEvents, quenchEvents, heatUpdates };
+  }
+
   function evaluateStructuralCollapse(centerX, centerY, centerZ, radius = 8) {
     const failed = [];
     const x0 = Math.max(0, centerX - radius), x1 = Math.min(WORLD_SIZE_X - 1, centerX + radius);
     const y0 = Math.max(1, centerY - 2), y1 = Math.min(WORLD_SIZE_Y - 1, centerY + radius + 4);
     const z0 = Math.max(0, centerZ - radius), z1 = Math.min(WORLD_SIZE_Z - 1, centerZ + radius);
 
-    // Distance-to-column support BFS inside bounded box
     const supports = new Map();
     const key = (x, y, z) => (z * WORLD_SIZE_Y + y) * WORLD_SIZE_X + x;
     const queue = [];
 
     for (let z = z0; z <= z1; z += 1) {
       for (let x = x0; x <= x1; x += 1) {
-        // Walk upward from bottom; continuous solid column resting on floor has span distance 0
         let supported = true;
         for (let y = y0; y <= y1; y += 1) {
           const m = getMat(x, y, z);
@@ -353,7 +659,6 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
       }
     }
 
-    // Propagate horizontal cantilever span from grounded columns
     let head = 0;
     const dirs = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]];
     while (head < queue.length) {
@@ -430,6 +735,8 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
             matInfo: bank.rows[m - 1],
             tempK: getTemp(x, y, z),
             stressRatio: getStress(x, y, z),
+            damageRatio: getDamage(x, y, z) / 255,
+            isGlass: isGlassVoxel(x, y, z),
             dist: t
           };
         }
@@ -448,6 +755,7 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
     tempsK,
     damage,
     stress,
+    flags,
     dirtyChunks,
     maxSpanByVoxelId,
     inBounds,
@@ -455,10 +763,16 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
     getMat,
     getTemp,
     setTemp,
+    getDamage,
+    setDamage,
     getStress,
+    isGlassVoxel,
+    setVitrified,
     setVoxel,
     isSolid,
     isLiquidVoxel,
+    getBiomeAt,
+    stepCellularFluidsAndHeat,
     findSurfaceY,
     raycast,
     evaluateStructuralCollapse,
@@ -468,10 +782,6 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
       return bank.rows[mId - 1];
     },
     worldDims: [WORLD_SIZE_X, WORLD_SIZE_Y, WORLD_SIZE_Z],
-    ids: {
-      W: idW, granite: idGranite, basalt: idBasalt, clay: idClay, lime: idLime,
-      sand: idSand, wood: idWood, coal: idCoal, water: idWater,
-      ironOre: idIronOre, iron: idIron, cu: idCu, au: idAu, sn: idSn, na: idNa
-    }
+    ids
   };
 }

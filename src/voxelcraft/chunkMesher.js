@@ -1,4 +1,4 @@
-// Face-Culled Chunk Mesher with 4-Neighbor AO, Temperature & Structural Stress Attributes
+// Face-Culled Chunk Mesher with 4-Neighbor AO, Temperature, Stress & Vitrified Glass Support
 // (`src/voxelcraft/chunkMesher.js`).
 //
 // Emits separate opaque & translucent GPU vertex buffers matching `SOLID_VERTEX_BYTES` (48 B/vert)
@@ -48,13 +48,9 @@ const FACES = [
 ];
 
 function computeVertexAo(world, vx, vy, vz, nx, ny, nz, dx, dy, dz) {
-  const s1x = nx !== 0 ? vx + nx : vx + dx;
-  const s1y = ny !== 0 ? vy + ny : vy + (nx !== 0 ? dy : 0);
-  const s1z = nz !== 0 ? vz + nz : vz + dz;
-
   const isOcc = (x, y, z) => {
     const m = world.getMat(x, y, z);
-    return m !== 0 && !world.isLiquidVoxel(x, y, z);
+    return m !== 0 && !world.isLiquidVoxel(x, y, z) && !world.isGlassVoxel?.(x, y, z);
   };
 
   let side1 = 0, side2 = 0, corner = 0;
@@ -71,7 +67,6 @@ function computeVertexAo(world, vx, vy, vz, nx, ny, nz, dx, dy, dz) {
     side2 = isOcc(vx, vy + (dy ? 1 : -1), vz + nz) ? 1 : 0;
     corner = isOcc(vx + (dx ? 1 : -1), vy + (dy ? 1 : -1), vz + nz) ? 1 : 0;
   }
-  void s1x; void s1y; void s1z;
   const occ = side1 && side2 ? 3 : side1 + side2 + corner;
   return 1.0 - occ * 0.2;
 }
@@ -87,8 +82,10 @@ export function buildChunkGeometry(world, cx, cz, { maxY = WORLD_SIZE_Y } = {}) 
   const transIdx = [];
 
   const waterId = world.ids.water;
+  const isGlassAt = (x, y, z) => Boolean(world.isGlassVoxel?.(x, y, z));
   const isTranslucent = (x, y, z, mId) => {
     if (mId === waterId && world.getTemp(x, y, z) >= 273.15) return true;
+    if (isGlassAt(x, y, z)) return true;
     return false;
   };
 
@@ -105,6 +102,7 @@ export function buildChunkGeometry(world, cx, cz, { maxY = WORLD_SIZE_Y } = {}) 
         const matRowIdx = mId - 1;
         const tempK = world.getTemp(x, y, z);
         const stressR = world.getStress(x, y, z);
+        const isGlass = isGlassAt(x, y, z);
         const trans = isTranslucent(x, y, z, mId);
         const targetV = trans ? transVerts : opaqueVerts;
         const targetI = trans ? transIdx : opaqueIdx;
@@ -116,13 +114,15 @@ export function buildChunkGeometry(world, cx, cz, { maxY = WORLD_SIZE_Y } = {}) 
           const nz = z + face.n[2];
           if (ny < 0) continue;
           const nb = ny >= yLimit ? 0 : world.getMat(nx, ny, nz);
+          const nbGlass = nb !== 0 && ny < yLimit && isGlassAt(nx, ny, nz);
           const nbTrans = nb !== 0 && ny < yLimit && isTranslucent(nx, ny, nz, nb);
 
           if (!trans && nb !== 0 && !nbTrans) continue;
-          if (trans && (nb === mId || (nb !== 0 && !nbTrans))) continue;
+          if (trans && (nb === mId && nbGlass === isGlass)) continue;
+          if (trans && nb !== 0 && !nbTrans) continue;
 
           const baseV = targetV.length / SOLID_VERTEX_FLOATS;
-          const yDrop = trans && f === 2 ? -0.14 : 0.0;
+          const yDrop = (mId === waterId && !isGlass && f === 2) ? -0.14 : 0.0;
           for (let c = 0; c < 4; c += 1) {
             const v = face.verts[c];
             const ao = trans ? 1.0 : computeVertexAo(world, x, y, z, face.n[0], face.n[1], face.n[2], v[0], v[1], v[2]);

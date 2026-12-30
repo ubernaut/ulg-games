@@ -16,20 +16,36 @@
       <a href="./index.html" class="hud-link">Hub</a>
     </div>
     <div class="hud-body">
-      <div class="hud-label">Crosshair Material</div>
+      <div class="hud-label">Crosshair &amp; Environment</div>
       <div id="craft-mat" class="hud-mono">Scanning...</div>
       <div class="hud-label">ULG2 WebGPU Physics</div>
       <div id="craft-phys" class="hud-mono">Booting...</div>
       <div class="hud-btn-row">
         <button id="btn-heatmap" class="hud-btn">Mode: PBR</button>
-        <button id="btn-tool" class="hud-btn">Tool: Mine</button>
+        <button id="btn-visor" class="hud-btn">Visor: VIS</button>
       </div>
       <div class="hud-btn-row">
-        <button id="btn-collapse-demo" class="hud-btn">Collapse Overhang</button>
-        <button id="btn-na-demo" class="hud-btn hud-btn-accent">Na + H₂O Blast</button>
+        <button id="btn-tool" class="hud-btn">Tool: Mine</button>
+        <button id="btn-sun" class="hud-btn">Sun: Day</button>
       </div>
-      <div class="hud-hint">WASD move · Space jump · F fly · LMB act · RMB place · H heatmap · T torch · B blast</div>
+      <div class="hud-btn-row">
+        <button id="btn-forge" class="hud-btn">Forge &amp; Craft</button>
+        <button id="btn-collapse-demo" class="hud-btn">Collapse Overhang</button>
+      </div>
+      <div class="hud-btn-row">
+        <button id="btn-na-demo" class="hud-btn hud-btn-accent">Na + H₂O Blast</button>
+        <button id="btn-thermite-demo" class="hud-btn hud-btn-warn">Thermite</button>
+      </div>
+      <div class="hud-hint">WASD move · Space jump · F fly · LMB act · RMB place · H mode · V visor · N sun · C forge · T torch · B blast</div>
     </div>
+  </div>
+
+  <div id="craft-drawer" class="craft-drawer hidden">
+    <div class="drawer-head">
+      <span class="drawer-title">ULG2 Blast Furnace &amp; Tool Forge</span>
+      <button id="btn-close-forge" class="drawer-close" type="button">×</button>
+    </div>
+    <div id="craft-drawer-body" class="drawer-body"></div>
   </div>
 
   <div id="hotbar" class="hotbar"></div>

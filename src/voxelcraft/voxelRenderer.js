@@ -1,6 +1,7 @@
 // Native WebGPU Chunked Voxel Renderer for ULG-Craft (`src/voxelcraft/voxelRenderer.js`).
 //
 // Zero Three.js! Consumes `createUlgPbrGpuRenderer` + `buildChunkGeometry` directly.
+// Adds dynamic day/night solar cycle, directional soft shadows, and ULG2 EM-spectrum visor.
 
 import { GPU_BUFFER_USAGE } from '@ulg/src/runtime/unified/unifiedAbi.js';
 import {
@@ -32,6 +33,44 @@ function makeBoxLines(x, y, z, col = [1, 1, 1, 0.9]) {
   return out;
 }
 
+function lerp3(a, b, t) {
+  return [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t
+  ];
+}
+
+function computeAtmosphere(timeOfDay) {
+  // 0.0=midnight, 0.25=sunrise, 0.5=noon, 0.75=sunset
+  const angle = (timeOfDay - 0.25) * Math.PI * 2;
+  const rawY = Math.sin(angle);
+  const sunX = Math.cos(angle) * 0.85;
+  const sunZ = 0.42;
+  const sunY = Math.max(0.08, rawY);
+  const sl = Math.hypot(sunX, sunY, sunZ) || 1;
+  const sunDir = [sunX / sl, sunY / sl, sunZ / sl];
+
+  const dayF = Math.max(0, Math.min(1, (rawY + 0.12) / 0.55));
+  const duskF = Math.max(0, 1 - Math.abs(rawY - 0.08) / 0.28);
+
+  const nightZ = [0.015, 0.025, 0.07];
+  const dayZ = [0.11, 0.28, 0.68];
+  const sunsetZ = [0.18, 0.16, 0.42];
+  const skyZenith = lerp3(lerp3(nightZ, dayZ, dayF), sunsetZ, duskF * 0.7);
+
+  const nightH = [0.04, 0.055, 0.11];
+  const dayH = [0.62, 0.76, 0.92];
+  const sunsetH = [0.95, 0.46, 0.22];
+  const skyHorizon = lerp3(lerp3(nightH, dayH, dayF), sunsetH, duskF * 0.85);
+
+  const nightG = [0.03, 0.03, 0.05];
+  const dayG = [0.16, 0.14, 0.12];
+  const groundCol = lerp3(nightG, dayG, dayF);
+
+  return { sunDir, skyZenith, skyHorizon, groundCol, label: rawY < 0.02 ? 'Night' : (duskF > 0.45 ? 'Sunset' : 'Day') };
+}
+
 export function createVoxelRenderer(device, format, world, physics) {
   const pbr = createUlgPbrGpuRenderer(device, format, physics, {
     transparentCanvas: false,
@@ -45,6 +84,8 @@ export function createVoxelRenderer(device, format, world, physics) {
     size: 24 * 28,
     usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST
   });
+
+  let timeOfDay = 0.34; // Bright late-morning angle casting crisp shadows across furnace & arch
 
   function uploadMesh(verts, indices, label) {
     if (!verts || verts.length === 0 || !indices || indices.length === 0) return null;
@@ -90,7 +131,7 @@ export function createVoxelRenderer(device, format, world, physics) {
   }
 
   function render({ colorView, width, height, eyePos, forward, timeS, heatmapMode = 0, targetHit = null }) {
-    flushDirtyChunks(10);
+    flushDirtyChunks(12);
 
     const opaqueMeshes = [];
     const translucentMeshes = [];
@@ -109,9 +150,16 @@ export function createVoxelRenderer(device, format, world, physics) {
     const aspect = width / Math.max(1, height);
     const target = [eyePos[0] + forward[0] * 10, eyePos[1] + forward[1] * 10, eyePos[2] + forward[2] * 10];
     const view = mat4LookAt(eyePos, target, [0, 1, 0]);
-    const proj = mat4PerspectiveWebGpu((65 * Math.PI) / 180, aspect, 0.15, 220.0);
+    const proj = mat4PerspectiveWebGpu((65 * Math.PI) / 180, aspect, 0.15, 240.0);
     const viewProj = mat4Mul(proj, view);
     const invViewProj = mat4Invert(viewProj);
+
+    const atm = computeAtmosphere(timeOfDay);
+    const shadowCenter = [
+      eyePos[0] + forward[0] * 14,
+      eyePos[1] - 2.0,
+      eyePos[2] + forward[2] * 14
+    ];
 
     pbr.renderFrame({
       colorView,
@@ -122,8 +170,13 @@ export function createVoxelRenderer(device, format, world, physics) {
       cameraPos: eyePos,
       timeS,
       heatmapMode,
-      sunDir: [0.58, 0.72, 0.38],
-      fogDensity: 0.008,
+      sunDir: atm.sunDir,
+      skyZenith: atm.skyZenith,
+      skyHorizon: atm.skyHorizon,
+      groundCol: atm.groundCol,
+      shadowCenter,
+      shadowExtent: 46.0,
+      fogDensity: 0.0072,
       volIntensity: 1.35,
       opaqueMeshes,
       translucentMeshes,
@@ -140,5 +193,14 @@ export function createVoxelRenderer(device, format, world, physics) {
     pbr.dispose();
   }
 
-  return { render, flushDirtyChunks, dispose };
+  return {
+    render,
+    flushDirtyChunks,
+    setTimeOfDay: (v) => { timeOfDay = ((Number(v) || 0) % 1 + 1) % 1; return computeAtmosphere(timeOfDay).label; },
+    getTimeOfDay: () => timeOfDay,
+    getAtmosphereLabel: () => computeAtmosphere(timeOfDay).label,
+    setEmSensorPreset: (presetKey) => pbr.setEmSensorPreset(presetKey),
+    getEmSensorState: () => pbr.getEmSensorState(),
+    dispose
+  };
 }

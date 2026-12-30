@@ -1,23 +1,32 @@
 // ULG-Craft Entry Point (`src/voxelcraft/main.js`)
 //
 // Ground-up native WebGPU Minecraft-style sandbox powered directly by ULG2:
-//   - 20 Gate 1-2 elements & compounds with linear GGX PBR + complex (n, k) Fresnel
+//   - 26 Gate 1-2 elements & compounds with linear GGX PBR + complex (n, k) Fresnel
+//   - Multi-biome geology, 3D caves, vitrified glass, cellular fluid & magma flow
 //   - Cantilever structural collapse -> live bonded MLS-MPM rubble
-//   - Stefan melting/freezing, magma-water steam quenching, wood/coal ignition, Na + H2O blasts
+//   - Real furnace smelting, pickaxe wear/efficiency, Thermite, Na+H2O, EM visor & touch UI
 
 import { initUlgWebGpu } from '../shared/ulgGpuContext.js';
+import { mountTouchControls } from '../shared/touchControls.js';
 import { HOTBAR_MATERIAL_KEYS, createVoxelCraftWorld } from './voxelWorld.js';
 import { createCraftPhysics } from './ulgCraftPhysics.js';
 import { createPlayerController } from './playerController.js';
 import { createVoxelRenderer } from './voxelRenderer.js';
+
+const VISOR_ORDER = ['vis', 'ir', 'uv', 'xray', 'radio'];
+const SUN_STOPS = [0.34, 0.72, 0.04]; // Day, Sunset, Night
 
 async function main() {
   const canvas = document.getElementById('craft-canvas');
   const matEl = document.getElementById('craft-mat');
   const physEl = document.getElementById('craft-phys');
   const hotbarEl = document.getElementById('hotbar');
+  const drawerEl = document.getElementById('craft-drawer');
+  const drawerBody = document.getElementById('craft-drawer-body');
   const btnHeatmap = document.getElementById('btn-heatmap');
+  const btnVisor = document.getElementById('btn-visor');
   const btnTool = document.getElementById('btn-tool');
+  const btnSun = document.getElementById('btn-sun');
 
   const state = {
     ready: false,
@@ -26,13 +35,22 @@ async function main() {
     selectedSlot: 0,
     toolMode: 'mine', // mine | torch | blast
     heatmapMode: 0,   // 0=PBR, 1=Stress, 2=Thermal
+    visorIdx: 0,
+    sunIdx: 0,
     fps: 0,
     frames: 0,
     stats: null,
     crosshair: null,
     triggerCollapseDemo: null,
     triggerSodiumWaterDemo: null,
-    triggerBlastDemo: null
+    triggerThermiteDemo: null,
+    triggerBlastDemo: null,
+    setVisorPreset: null,
+    setTimeOfDay: null,
+    smeltRecipe: null,
+    craftPickaxe: null,
+    getInventory: null,
+    getBiome: null
   };
   window.__ULG_CRAFT__ = state;
 
@@ -54,22 +72,24 @@ async function main() {
 
     const world = createVoxelCraftWorld({ seed: 4207 });
     const physics = createCraftPhysics(gpu.device, world);
-    const controller = createPlayerController(canvas, world, { spawnX: 39.5, spawnZ: 46.5 });
+    const controller = createPlayerController(canvas, world, { spawnX: 48.5, spawnZ: 60.5 });
+    controller.state.yaw = -0.10;
+    controller.state.pitch = -0.14;
     const renderer = createVoxelRenderer(gpu.device, format, world, physics.physics);
 
-    // Pre-build initial visible chunks before first frame
-    renderer.flushDirtyChunks(64);
+    renderer.flushDirtyChunks(96);
 
-    // Hotbar UI strictly using derived ULG albedo hex colors
     const renderHotbar = () => {
       hotbarEl.innerHTML = '';
       HOTBAR_MATERIAL_KEYS.forEach((key, idx) => {
         const info = world.bank.getMaterialInfo(key);
+        const qty = physics.inventory.getCount(key);
         const slot = document.createElement('button');
         slot.className = `slot${idx === state.selectedSlot ? ' active' : ''}`;
         slot.innerHTML =
           `<div class="slot-swatch" style="background:${info.albedoHex}"></div>` +
-          `<div class="slot-key">${(idx + 1) % 10}:${key}</div>`;
+          `<div class="slot-key">${(idx + 1) % 10}:${key}</div>` +
+          `<div class="slot-count">×${qty}</div>`;
         slot.addEventListener('click', () => {
           state.selectedSlot = idx;
           renderHotbar();
@@ -77,68 +97,223 @@ async function main() {
         hotbarEl.appendChild(slot);
       });
     };
+
+    const renderForgeDrawer = () => {
+      const sum = physics.inventory.getSummary();
+      drawerBody.innerHTML = '';
+
+      const pSec = document.createElement('div');
+      pSec.className = 'drawer-section';
+      const pLbl = document.createElement('div');
+      pLbl.className = 'hud-label';
+      pLbl.textContent = `Pickaxes (Equipped: ${sum.pickaxe.matKey} · ${Math.round(sum.pickaxe.durability * 100)}%)`;
+      pSec.appendChild(pLbl);
+      for (const opt of sum.pickaxeOptions) {
+        const row = document.createElement('div');
+        row.className = 'drawer-item';
+        const costStr = opt.cost.map((c) => `${c.qty} ${c.key}`).join(' + ');
+        row.innerHTML =
+          `<div class="drawer-item-info">` +
+            `<div><strong>${opt.matKey}</strong> · ${opt.speedVsGranite.toFixed(2)}× vs Granite</div>` +
+            `<div class="drawer-meta">σy=${(opt.yieldSigma / 1e6).toFixed(0)} MPa · Cost: ${costStr}</div>` +
+          `</div>`;
+        const b = document.createElement('button');
+        b.className = 'drawer-btn';
+        b.type = 'button';
+        b.textContent = opt.equipped ? 'Equipped' : 'Forge';
+        b.disabled = !opt.canCraft || opt.equipped;
+        b.addEventListener('click', () => {
+          physics.inventory.craftPickaxe(opt.matKey);
+          renderHotbar();
+          renderForgeDrawer();
+        });
+        row.appendChild(b);
+        pSec.appendChild(row);
+      }
+      drawerBody.appendChild(pSec);
+
+      const rSec = document.createElement('div');
+      rSec.className = 'drawer-section';
+      const rLbl = document.createElement('div');
+      rLbl.className = 'hud-label';
+      rLbl.textContent = 'Blast Furnace & Chemistry';
+      rSec.appendChild(rLbl);
+      for (const rec of sum.recipes) {
+        const row = document.createElement('div');
+        row.className = 'drawer-item';
+        const inStr = rec.inputs.map((i) => `${i.qty} ${i.key}`).join(' + ');
+        row.innerHTML =
+          `<div class="drawer-item-info">` +
+            `<div><strong>${rec.label}</strong></div>` +
+            `<div class="drawer-eq">${rec.equation}</div>` +
+            `<div class="drawer-meta">${rec.minTempK.toFixed(0)} K · In: ${inStr}${rec.isExothermic ? ' · EXO' : ''}</div>` +
+          `</div>`;
+        const b = document.createElement('button');
+        b.className = 'drawer-btn';
+        b.type = 'button';
+        b.textContent = rec.spawnThermite ? 'Ignite' : 'Smelt';
+        b.disabled = !rec.canSmelt;
+        b.addEventListener('click', () => {
+          physics.smeltRecipe(rec.id);
+          renderHotbar();
+          renderForgeDrawer();
+        });
+        row.appendChild(b);
+        rSec.appendChild(row);
+      }
+      drawerBody.appendChild(rSec);
+    };
+
     renderHotbar();
+    renderForgeDrawer();
+
+    const toggleForge = () => {
+      drawerEl.classList.toggle('hidden');
+      if (!drawerEl.classList.contains('hidden')) renderForgeDrawer();
+    };
+    document.getElementById('btn-forge')?.addEventListener('click', toggleForge);
+    document.getElementById('btn-close-forge')?.addEventListener('click', () => drawerEl.classList.add('hidden'));
 
     const triggerCollapseDemo = () => {
-      // Remove the supporting stone column under the showcase cliff-arch so ULG cantilever stress collapses it into MPM rubble!
-      physics.mineBlock(34, 21, 34);
-      physics.mineBlock(34, 22, 34);
-      physics.mineBlock(34, 23, 34);
-      physics.mineBlock(34, 21, 35);
-      physics.mineBlock(34, 22, 35);
-      physics.mineBlock(34, 23, 35);
-      // Also build & drop a weak clay/sand overhang right in front of spawn
-      for (let i = 0; i < 6; i += 1) {
-        physics.placeBlock(38 + i, 24, 38, 'Al2FeSi4O13');
+      for (let y = 21; y <= 25; y += 1) {
+        physics.mineBlock(40, y, 42, { instant: true });
+        physics.mineBlock(40, y, 43, { instant: true });
       }
-      physics.placeBlock(38, 25, 38, 'SiO2');
-      physics.placeBlock(41, 25, 38, 'SiO2');
+      for (let i = 0; i < 6; i += 1) {
+        physics.placeBlock(43 + i, 26, 47, 'Al2FeSi4O13');
+      }
+      physics.placeBlock(44, 27, 47, 'SiO2');
+      physics.placeBlock(46, 27, 47, 'SiO2');
+      renderHotbar();
       return physics.getStats();
     };
 
     const triggerSodiumWaterDemo = () => {
-      // Place reactive Na directly into the basin H2O lake in view -> Gate 2 exothermic blast & steam plume!
-      physics.placeBlock(43, 18, 39, 'H2O');
-      physics.placeBlock(44, 18, 39, 'Na');
-      // Also heat the nearby timber tree & magma interface
-      physics.applyThermalTorch(48, 20, 42, 950);
+      // Place reactive Na right into the basin lake shoreline in view of spawn
+      physics.placeBlock(52, 20, 45, 'H2O');
+      physics.placeBlock(53, 20, 45, 'Na');
+      // Also wake water flow by carving a tiny notch beside the furnace pier
+      physics.mineBlock(49, 20, 49, { instant: true });
+      renderHotbar();
       return physics.getStats();
+    };
+
+    const triggerThermiteDemo = () => {
+      const rxn = physics.triggerThermiteReaction(51, 22, 51);
+      renderHotbar();
+      return { ...rxn, stats: physics.getStats() };
     };
 
     const triggerBlastDemo = () => {
       const eye = controller.getEyePos();
       const fwd = controller.getForward();
-      const hit = world.raycast(eye, fwd, 18.0);
-      const bx = hit ? hit.x + 0.5 : 40.0;
-      const by = hit ? hit.y + 0.5 : 22.0;
-      const bz = hit ? hit.z + 0.5 : 37.0;
+      const hit = world.raycast(eye, fwd, 20.0);
+      const bx = hit ? hit.x + 0.5 : 46.0;
+      const by = hit ? hit.y + 0.5 : 23.0;
+      const bz = hit ? hit.z + 0.5 : 47.0;
       const excavated = physics.detonateBlast(bx, by, bz, { radius: 3.4 });
       return { pos: [bx, by, bz], excavated };
     };
 
+    const setVisorPreset = (presetKey) => {
+      const k = String(presetKey || 'vis').toLowerCase();
+      const idx = VISOR_ORDER.indexOf(k);
+      state.visorIdx = idx >= 0 ? idx : 0;
+      renderer.setEmSensorPreset(VISOR_ORDER[state.visorIdx]);
+      btnVisor.textContent = `Visor: ${VISOR_ORDER[state.visorIdx].toUpperCase()}`;
+      return VISOR_ORDER[state.visorIdx];
+    };
+
+    const setTimeOfDay = (val) => {
+      const lbl = renderer.setTimeOfDay(val);
+      btnSun.textContent = `Sun: ${lbl}`;
+      return lbl;
+    };
+
     state.triggerCollapseDemo = triggerCollapseDemo;
     state.triggerSodiumWaterDemo = triggerSodiumWaterDemo;
+    state.triggerThermiteDemo = triggerThermiteDemo;
     state.triggerBlastDemo = triggerBlastDemo;
+    state.setVisorPreset = setVisorPreset;
+    state.setTimeOfDay = setTimeOfDay;
+    state.smeltRecipe = (id) => {
+      const r = physics.smeltRecipe(id);
+      renderHotbar();
+      if (!drawerEl.classList.contains('hidden')) renderForgeDrawer();
+      return r;
+    };
+    state.craftPickaxe = (k) => {
+      const r = physics.inventory.craftPickaxe(k);
+      renderHotbar();
+      if (!drawerEl.classList.contains('hidden')) renderForgeDrawer();
+      return r;
+    };
+    state.getInventory = () => physics.inventory.getSummary();
+    state.getBiome = () => world.getBiomeAt(Math.floor(controller.state.pos[0]), Math.floor(controller.state.pos[2]));
 
     document.getElementById('btn-collapse-demo')?.addEventListener('click', triggerCollapseDemo);
     document.getElementById('btn-na-demo')?.addEventListener('click', triggerSodiumWaterDemo);
+    document.getElementById('btn-thermite-demo')?.addEventListener('click', triggerThermiteDemo);
 
     const cycleHeatmap = () => {
       state.heatmapMode = (state.heatmapMode + 1) % 3;
-      const labels = ['Mode: PBR', 'Mode: Stress', 'Mode: Thermal'];
-      btnHeatmap.textContent = labels[state.heatmapMode];
+      btnHeatmap.textContent = ['Mode: PBR', 'Mode: Stress', 'Mode: Thermal'][state.heatmapMode];
     };
+    const cycleVisor = () => setVisorPreset(VISOR_ORDER[(state.visorIdx + 1) % VISOR_ORDER.length]);
     const cycleTool = () => {
       const order = ['mine', 'torch', 'blast'];
       const i = (order.indexOf(state.toolMode) + 1) % order.length;
       state.toolMode = order[i];
       btnTool.textContent = `Tool: ${state.toolMode[0].toUpperCase()}${state.toolMode.slice(1)}`;
     };
+    const cycleSun = () => {
+      state.sunIdx = (state.sunIdx + 1) % SUN_STOPS.length;
+      setTimeOfDay(SUN_STOPS[state.sunIdx]);
+    };
     btnHeatmap.addEventListener('click', cycleHeatmap);
+    btnVisor.addEventListener('click', cycleVisor);
     btnTool.addEventListener('click', cycleTool);
+    btnSun.addEventListener('click', cycleSun);
+
+    const actPrimary = () => {
+      const hit = world.raycast(controller.getEyePos(), controller.getForward(), 10.0);
+      if (!hit) return;
+      if (state.toolMode === 'mine') {
+        physics.mineBlock(hit.x, hit.y, hit.z);
+        renderHotbar();
+      } else if (state.toolMode === 'torch') {
+        physics.applyThermalTorch(hit.x, hit.y, hit.z, 620);
+      } else if (state.toolMode === 'blast') {
+        physics.detonateBlast(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+      }
+    };
+
+    const actPlace = () => {
+      const hit = world.raycast(controller.getEyePos(), controller.getForward(), 10.0);
+      if (!hit) return;
+      const key = HOTBAR_MATERIAL_KEYS[state.selectedSlot];
+      physics.placeBlock(hit.placeX, hit.placeY, hit.placeZ, key);
+      renderHotbar();
+    };
+
+    mountTouchControls({
+      mode: 'fps',
+      onMove: (v) => controller.setTouchMove(v),
+      onLook: (d) => controller.addLookDelta(d.dx, d.dy),
+      actions: [
+        { label: 'Mine', onPress: actPrimary },
+        { label: 'Place', onPress: actPlace },
+        { label: 'Jump', onPress: () => controller.triggerJump() },
+        { label: 'Blast', onPress: triggerBlastDemo },
+        { label: 'Visor', onPress: cycleVisor }
+      ]
+    });
 
     window.addEventListener('keydown', (e) => {
       if (e.code === 'KeyH') cycleHeatmap();
+      if (e.code === 'KeyV') cycleVisor();
+      if (e.code === 'KeyN') cycleSun();
+      if (e.code === 'KeyC') toggleForge();
       if (e.code === 'KeyT') { state.toolMode = 'torch'; btnTool.textContent = 'Tool: Torch'; }
       if (e.code === 'KeyB') triggerBlastDemo();
       if (e.code.startsWith('Digit')) {
@@ -158,16 +333,8 @@ async function main() {
         canvas.requestPointerLock?.();
         return;
       }
-      const hit = world.raycast(controller.getEyePos(), controller.getForward(), 10.0);
-      if (!hit) return;
-      if (e.button === 0) {
-        if (state.toolMode === 'mine') physics.mineBlock(hit.x, hit.y, hit.z);
-        else if (state.toolMode === 'torch') physics.applyThermalTorch(hit.x, hit.y, hit.z, 620);
-        else if (state.toolMode === 'blast') physics.detonateBlast(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
-      } else if (e.button === 2) {
-        const key = HOTBAR_MATERIAL_KEYS[state.selectedSlot];
-        physics.placeBlock(hit.placeX, hit.placeY, hit.placeZ, key);
-      }
+      if (e.button === 0) actPrimary();
+      else if (e.button === 2) actPlace();
     });
 
     state.ready = true;
@@ -182,12 +349,12 @@ async function main() {
       lastT = now;
 
       controller.update(dt);
-      physics.step(dt);
-
       const eye = controller.getEyePos();
       const fwd = controller.getForward();
-      const hit = world.raycast(eye, fwd, 10.0);
+      physics.setPlayerProbe(eye);
+      physics.step(dt);
 
+      const hit = world.raycast(eye, fwd, 10.0);
       const tex = ctx.getCurrentTexture();
       renderer.render({
         colorView: tex.createView(),
@@ -204,7 +371,7 @@ async function main() {
       fpsAccum += dt;
       fpsFrames += 1;
 
-      if (now - lastHud >= 0.15) {
+      if (now - lastHud >= 0.16) {
         lastHud = now;
         if (fpsAccum > 0) {
           state.fps = Math.round(fpsFrames / fpsAccum);
@@ -213,27 +380,33 @@ async function main() {
         }
         const st = physics.getStats();
         state.stats = st;
+        const biome = world.getBiomeAt(Math.floor(controller.state.pos[0]), Math.floor(controller.state.pos[2]));
+        const mineEff = hit ? physics.inventory.evaluateMining(hit.matInfo.key) : null;
         state.crosshair = hit
           ? {
               key: hit.matInfo.key,
               rho0: hit.matInfo.rho0,
               tMelt: hit.matInfo.tMelt,
               tempK: hit.tempK,
-              stressRatio: hit.stressRatio
+              stressRatio: hit.stressRatio,
+              isGlass: hit.isGlass
             }
           : null;
         state.uncapturedErrors = gpu.uncapturedErrors;
 
+        const pr = st.ambientFluidProbe || { tempK: 293, pressurePa: 101325 };
         matEl.textContent = hit
-          ? `${hit.matInfo.key} (${hit.matInfo.label.split(' ')[0]})\nρ=${hit.matInfo.rho0.toFixed(0)} kg/m³ · Tm=${hit.matInfo.tMelt.toFixed(0)} K\nT=${hit.tempK.toFixed(0)} K · Stress=${Math.round(hit.stressRatio * 100)}%`
-          : 'Air / Sky';
+          ? `${hit.matInfo.key}${hit.isGlass ? ' (glass)' : ''} · ${biome.name.split(' ')[0]}\n` +
+            `ρ=${hit.matInfo.rho0.toFixed(0)} kg/m³ · T=${hit.tempK.toFixed(0)} K · σ=${Math.round(hit.stressRatio * 100)}%\n` +
+            `Pick: ${st.equippedPickaxe.matKey} (${mineEff.speedMultiplier.toFixed(1)}×) · Air ${pr.tempK.toFixed(0)} K/${(pr.pressurePa / 1000).toFixed(0)} kPa`
+          : `Biome: ${biome.name}\nPick: ${st.equippedPickaxe.matKey} · Air ${pr.tempK.toFixed(0)} K/${(pr.pressurePa / 1000).toFixed(0)} kPa`;
+
         const mpmAct = st.telemetry?.mpm?.activeCount || st.telemetry?.activeEstimate || 0;
-        const fvmT = st.telemetry?.fvm?.maxTempK || 293;
-        const fvmPeak = Math.max(fvmT, st.telemetry?.fvm?.peakTempK || 293);
+        const fvmPeak = Math.max(st.telemetry?.fvm?.maxTempK || 293, st.telemetry?.fvm?.peakTempK || 293);
         physEl.textContent =
           `MPM: ${mpmAct} pts · FVM Peak: ${fvmPeak.toFixed(0)} K\n` +
-          `Mined: ${st.minedBlocks} · Collapsed: ${st.collapsedBlocks}\n` +
-          `Reactions: ${st.reactionEvents} · Melted: ${st.meltedBlocks}\n` +
+          `Mined: ${st.minedBlocks} · Col: ${st.collapsedBlocks} · Flow: ${st.fluidFlowEvents}\n` +
+          `Rxn: ${st.reactionEvents} (Th: ${st.thermiteReactions}) · Smelt: ${st.smeltedCount}\n` +
           `FPS: ${state.fps} · GPU: LIVE`;
       }
 

@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('ULG-Craft native WebGPU voxel sandbox renders PBR world, collapses overhangs & reacts Na+H2O', async ({ page }) => {
+test('ULG-Craft M3 multi-biome PBR world, collapse, metallurgy, Na+H2O, thermite & Thermal IR visor', async ({ page }) => {
   const consoleErrors = [];
   const pageErrors = [];
   page.on('console', (msg) => {
@@ -17,7 +17,8 @@ test('ULG-Craft native WebGPU voxel sandbox renders PBR world, collapses overhan
   const initial = await page.evaluate(() => ({
     webgpuReady: window.__ULG_CRAFT__.webgpuReady,
     uncapturedErrors: window.__ULG_CRAFT__.uncapturedErrors,
-    frames: window.__ULG_CRAFT__.frames
+    frames: window.__ULG_CRAFT__.frames,
+    biome: window.__ULG_CRAFT__.getBiome?.()
   }));
   expect(initial.webgpuReady).toBe(true);
   expect(initial.uncapturedErrors).toEqual([]);
@@ -28,22 +29,37 @@ test('ULG-Craft native WebGPU voxel sandbox renders PBR world, collapses overhan
   await page.waitForTimeout(1800);
   await page.screenshot({ path: 'test-results/voxelcraft-02-physics-collapse.png' });
 
-  // Trigger real Gate 2 Na + H2O explosive reaction + thermal ignition
-  await page.evaluate(() => window.__ULG_CRAFT__.triggerSodiumWaterDemo());
-  await page.waitForTimeout(2500);
+  // Trigger Gate 2 Na + H2O blast, blast-furnace smelting, and 2 Al + Fe2O3 Thermite!
+  await page.evaluate(() => {
+    window.__ULG_CRAFT__.smeltRecipe('smelt_iron');
+    window.__ULG_CRAFT__.craftPickaxe('Fe');
+    window.__ULG_CRAFT__.triggerSodiumWaterDemo();
+    window.__ULG_CRAFT__.triggerThermiteDemo();
+  });
+  await page.waitForTimeout(2600);
 
   const after = await page.evaluate(() => ({
     uncapturedErrors: window.__ULG_CRAFT__.uncapturedErrors,
     stats: window.__ULG_CRAFT__.stats
   }));
-  console.log('ULG-Craft after:', JSON.stringify(after, null, 2));
+  console.log('ULG-Craft M3 after:', JSON.stringify(after, null, 2));
 
   expect(after.uncapturedErrors).toEqual([]);
   expect(after.stats.minedBlocks).toBeGreaterThan(0);
-  expect(after.stats.reactionEvents).toBeGreaterThan(0);
+  expect(after.stats.reactionEvents).toBeGreaterThanOrEqual(2);
+  expect(after.stats.thermiteReactions).toBeGreaterThanOrEqual(1);
+  expect(after.stats.smeltedCount).toBeGreaterThanOrEqual(1);
+  expect(after.stats.fluidFlowEvents).toBeGreaterThanOrEqual(1);
+  expect(after.stats.telemetry.solidWallCoupled).toBe(true);
+  expect(after.stats.telemetry.lawGraph?.operatorCount).toBeGreaterThanOrEqual(4);
   expect(after.stats.telemetry.totalSpawned).toBeGreaterThan(0);
-  expect(Math.max(after.stats.telemetry.fvm.peakTempK || 0, after.stats.telemetry.fvm.maxTempK || 0)).toBeGreaterThan(350);
+  expect(Math.max(after.stats.telemetry.fvm.peakTempK || 0, after.stats.telemetry.fvm.maxTempK || 0)).toBeGreaterThan(400);
   await page.screenshot({ path: 'test-results/voxelcraft-03-thermal-reaction.png' });
+
+  // Switch to Thermal IR EM-spectrum visor
+  await page.evaluate(() => window.__ULG_CRAFT__.setVisorPreset('ir'));
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: 'test-results/voxelcraft-04-thermal-visor.png' });
 
   expect(pageErrors, `pageErrors: ${pageErrors.join('\n')}`).toEqual([]);
   const fatal = consoleErrors.filter((e) => !e.includes('favicon'));
