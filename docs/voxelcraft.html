@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ULG-Craft — First-Principles Native WebGPU Voxel Sandbox</title>
+  <script type="module" crossorigin src="./assets/voxelcraft-C2YT6uyd.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/ulgGpuContext-pVqQJVtH.js">
+  <link rel="modulepreload" crossorigin href="./assets/ulgPbrGpuRenderer-DZjfi1K5.js">
+  <link rel="stylesheet" crossorigin href="./assets/voxelcraft-C8pOLfyY.css">
+</head>
+<body>
+  <canvas id="craft-canvas"></canvas>
+  <div class="crosshair">+</div>
+
+  <div class="craft-hud">
+    <div class="hud-head">
+      <span class="hud-badge">ULG2-CRAFT</span>
+      <a href="./index.html" class="hud-link">Hub</a>
+    </div>
+    <div class="hud-body">
+      <div class="hud-label">Crosshair Material</div>
+      <div id="craft-mat" class="hud-mono">Scanning...</div>
+      <div class="hud-label">ULG2 WebGPU Physics</div>
+      <div id="craft-phys" class="hud-mono">Booting...</div>
+      <div class="hud-btn-row">
+        <button id="btn-heatmap" class="hud-btn">Mode: PBR</button>
+        <button id="btn-tool" class="hud-btn">Tool: Mine</button>
+      </div>
+      <div class="hud-btn-row">
+        <button id="btn-collapse-demo" class="hud-btn">Collapse Overhang</button>
+        <button id="btn-na-demo" class="hud-btn hud-btn-accent">Na + H₂O Blast</button>
+      </div>
+      <div class="hud-hint">WASD move · Space jump · F fly · LMB act · RMB place · H heatmap · T torch · B blast</div>
+    </div>
+  </div>
+
+  <div id="hotbar" class="hotbar"></div>
+
+</body>
+</html>

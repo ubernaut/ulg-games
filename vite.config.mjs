@@ -147,6 +147,7 @@ function ulgGamesAssetsPlugin() {
 }
 
 export default defineConfig({
+  base: './',
   plugins: [ulgGamesAssetsPlugin()],
   resolve: {
     alias: [
