@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ULG-Fortress — 3D Dwarf Fortress (ULG2 Physics + PeerCompute Local AI)</title>
+  <link rel="stylesheet" href="./src/fortress/fortress.css" />
+</head>
+<body>
+  <canvas id="fortress-canvas"></canvas>
+
+  <aside class="fort-left">
+    <div class="panel-head">
+      <span class="panel-badge">ULG2-FORTRESS</span>
+      <a href="./index.html" class="panel-link">Hub</a>
+    </div>
+    <div class="panel-body">
+      <div class="sec-label">Z-Level Cutaway (<span id="z-val">13</span>/19)</div>
+      <div class="btn-row">
+        <button id="btn-z-down" class="f-btn">&lt; Deeper</button>
+        <button id="btn-z-up" class="f-btn">Higher &gt;</button>
+      </div>
+      <input id="z-slider" type="range" min="1" max="19" value="13" />
+
+      <div class="sec-label">Designations</div>
+      <div class="btn-grid-3">
+        <button data-tool="mine" class="f-btn active-tool">Mine</button>
+        <button data-tool="pillar" class="f-btn">Pillar</button>
+        <button data-tool="chop" class="f-btn">Chop</button>
+      </div>
+
+      <div class="sec-label">ULG2 Multiphysics</div>
+      <button id="btn-cavein" class="f-btn f-btn-warn">Trigger Cave-In</button>
+      <button id="btn-smelt" class="f-btn">Stoke Forge Smelter</button>
+      <button id="btn-steam" class="f-btn">Magma + H₂O Breach</button>
+
+      <div class="sec-label">View Mode</div>
+      <div class="btn-row">
+        <button id="btn-heatmap" class="f-btn">Mode: PBR</button>
+        <button id="btn-speed" class="f-btn">Speed: 1x</button>
+      </div>
+      <div id="fort-phys" class="mono-box">Booting ULG2 GPU...</div>
+      <div class="mini-hint">Drag to orbit · Scroll zoom · WASD pan · Click floor to designate · &lt;/&gt; Z-slice</div>
+    </div>
+  </aside>
+
+  <aside class="fort-right">
+    <div class="panel-head">
+      <span class="panel-badge">PEERCOMPUTE AI</span>
+      <span id="ai-pill" class="ai-pill loading">LOADING</span>
+    </div>
+    <div class="panel-body">
+      <select id="model-select" class="f-select"></select>
+      <div id="ai-stats" class="mono-box">Initializing local model...</div>
+
+      <div class="sec-label">Dwarven Roster (7)</div>
+      <div id="dwarf-roster" class="roster"></div>
+
+      <div class="sec-label">Overseer Order &rarr; <span id="selected-dwarf-name">Urist Stonebreaker</span></div>
+      <div class="chat-row">
+        <input id="overseer-input" type="text" placeholder="Give order or speak..." />
+        <button id="btn-send-order" class="f-btn f-btn-accent">Send</button>
+      </div>
+
+      <div class="sec-label">Fortress Chronicle</div>
+      <div id="chronicle" class="chronicle"></div>
+    </div>
+  </aside>
+
+  <script type="module" src="./src/fortress/main.js"></script>
+</body>
+</html>
