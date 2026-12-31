@@ -294,3 +294,34 @@ Build three demo games using the `ulg2` branch of ULG:
   - `voxelcraft-loop.webm` (13.4s) & `voxelcraft-05-sbs-stereo.png`: Isolated Pass 5 `viewmodelDepthTex` clean, tighter pickaxe margin, unclipped 10-slot left-eye `#hotbar` with ellipsis on `2:Al2FeSi4...`, sunset thermite `2026 K`, locked `60 FPS`.
   - `fortress-loop.webm` (20.6s) & `fortress-05-sbs-stereo.png`: Live PeerCompute Qwen2.5-0.5B LLM (`~47 tok/s`), non-overlapping speech bubbles, shrink-wrapped top-left `Exit Stereo VR` card, zero `Touch UI`.
   - `roadrash-loop.webm` (13.2s), `roadrash-01-highway.png` & `roadrash-05-sbs-stereo.png`: Track-following Pacific coastal ocean ribbon hugging the golden beach curve, crisp midnight-navy LWIR (`00:08`), spotless cockpit SBS stereo (`00:09`, zero `Touch UI`, flexible left-eye dash), locked `60 FPS`. Minor scenic polish queued for Loop 10: ground distant far-curve Pacific coastal boulders against horizon haze.
+
+### Adversarial Audit Summary (Loop 9, commit `eb25871`)
+
+- **1 P0, 3 P1, 9 P2** found and all fixed in Loop 10:
+  - P0 #1: Pacific coastal ocean ribbon extruded `3,200 m` along `(-rx, -rz)` self-intersected on tight left curves (`532/1125` segments, `104` crossing road) and pinned `y = -3.5 m` against `-13.29..+13.13 m` hills.
+  - P1 #2: `peercomputeDwarfBrain.loadLocalModel()` lacked `disposed` checks and instance exit across async awaits / GPU->WASM retry catch.
+  - P1 #3: `src/quake/main.js` lacked `pagehide`/`beforeunload` cleanup.
+  - P1 #4: Distant Pacific coastal boulders floated visually over fading flank/haze.
+  - P2s: Road Rash garage leaked `autoNitroTimer`/XR combat/audio; `wipeoutTimer` stayed `> 0` after wipeout-finish; `KeyV`/`KeyF` form guard, double prop reset, and `PointerEvent` passed to `fireBlast`; `ref_na_h2o` silent consume & `preserveCrucible` fallback; `ingotsAu` dead-end stockpile; `ensureRenderTargets` before `viewport` check & `Number()` boolean/string coercion.
+
+## 2026-12-31 — Loop 10: Final Audit Remediation, Full-Suite Certification & ICC Closure
+
+### Changes
+
+- **Road Rash (`roadTrack.js`, `roadRenderer.js`, `roadPhysics.js`, `roadrash/main.js`):** Elevated Pacific Coast Highway (`baseElevationM: 16.0`, `fogHex: 0xe8cca6`, `minY = +2.71 m`) with skirted left/right bluffs (`PACIFIC_LEFT_SKIRT_M = 42`, `PACIFIC_RIGHT_BLUFF_M = 74 < minTurnRadius 78.4 m`), single world-aligned `14000×14000` ocean plane at `PACIFIC_OCEAN_Y = -1.5 m`, deeply seated coastal boulders (`cr.y + 1.0`, scale `1.3/0.85/1.3`), and `track.hasOcean`-scoped `DoubleSide` (keeping Sierra Nevada desert horizon clean); froze `autoNitroTimer`/XR combat/audio while `#rash-garage` is open; cleared `wipeoutTimer`/`rollRad` on `markPlayerFinished()`; attached `fwdWorld` on spark/crash events.
+- **ULG-Fortress (`peercomputeDwarfBrain.js`, `ulgFortressPhysics.js`, `fortressDwarves.js`):** Added `activeLoadPromise` + `disposed` guards across every async boundary and local `Wllama` `exit()` in `loadLocalModel()`; added `ingotsAu` handling in `craftAtWorkshop('forge', 'Au')`, `forgeMat` fallback, and `buildDwarfPrompt()`.
+- **ULG-Quake (`quake/main.js`, `ulgQuakeFallbackArena.js`):** Added idempotent `pagehide`/`beforeunload` cleanup (`xrManager`, `overlay`, `arena`, `propsManager`, `decalsManager`, `vfxManager`), `isFormEl` guards on `KeyV`/`KeyF`, `.hud-btn` blur, wrapped `fireBlast({ bypassCooldown: true })`, and single `resetArena()` prop restore with `{ resetStats: true }`.
+- **ULG-Craft (`ulgCraftPhysics.js`):** Surface-clamped `preserveCrucible` debris fallback; exothermic Na+H2O crucible reaction sparks/FVM pulse on `smeltRecipe('ref_na_h2o')`.
+- **Shared (`ulgPbrGpuRenderer.js`, `ulgWebXr.js`, `quake/engine/webxr.js`):** Exported `validateRenderViewport()` called before `ensureRenderTargets()` rejecting `BigInt64Array`/`BigUint64Array`/`DataView`/booleans/strings/empty rects; tightened `typeof === 'number'` checks on `ipdM`.
+- **Tests:** Expanded `roadrash.test.mjs`, `ulgWebXr.test.mjs`, and `ulgFortressPhysicsAndBrain.test.mjs`.
+
+### Verification
+
+- `npm test`: **44/44 passed** (`1111 ms`).
+- `npm run build`: **passed** (`vite v8.4.6`, `580 ms`).
+- `npm run test:e2e`: **10/10 passed** (`1.9m`, `0` errors).
+- `npm run test:videocap`: **4/4 passed** (`58.6s`, `0` errors) + Road Rash re-capture after Sierra `groundMat` `FrontSide` fix (`1/1`, `13.4s`). All 4 final WebMs + 5 stereo/highway PNGs visually verified via `read_file`:
+  - `quake-loop.webm` (13.7s) & `quake-05b-fallback-sbs.png`: Clean e1m1 (88 FPS), blast/LWIR, sibling `#fb-crosshair-r`, left-eye `.fb-status-bar`, zero `Touch UI`.
+  - `voxelcraft-loop.webm` (13.0s) & `voxelcraft-05-sbs-stereo.png`: Isolated Pass 5 `viewmodelDepthTex`, crisp pickaxe & unclipped 10-slot `#hotbar`, sunset thermite `1628 K`, locked `60 FPS`.
+  - `fortress-loop.webm` (20.1s) & `fortress-05-sbs-stereo.png`: Live PeerCompute Qwen2.5-0.5B LLM (`~47 tok/s`), non-overlapping bubbles, LWIR, shrink-wrapped SBS stereo (`1757 K`, `60 FPS`).
+  - `roadrash-loop.webm` (13.0s), `roadrash-01-highway.png` & `roadrash-05-sbs-stereo.png`: Sapphire Pacific Ocean below elevated golden beach bluffs with grounded boulders (`111–148 MPH`, zero cuts/self-intersection), clean fiery orange Sierra Nevada desert horizon (`00:07–00:12`), spotless cockpit SBS stereo, zero `Touch UI`, locked `60 FPS`.

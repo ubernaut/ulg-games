@@ -44,6 +44,34 @@ const SHADOW_MAP_SIZE = 2048;
 export const FRAME_UNIFORM_FLOATS = 152; // 152 floats = 608 B FrameUniforms struct
 export const FRAME_UNIFORM_BYTES = FRAME_UNIFORM_FLOATS * 4;
 export const FRAME_UNIFORM_EYE_RECT_OFFSET = 148;
+
+/** Validate & clip a render viewport strictly before allocating targets (rejects BigInt/DataView/booleans/strings). */
+export function validateRenderViewport(viewport, width, height) {
+  const w = Math.floor(width);
+  const h = Math.floor(height);
+  if (viewport === null || viewport === undefined) return { ok: true, useVp: false, vx: 0, vy: 0, vw: w, vh: h };
+  const isSupportedSeq = Array.isArray(viewport) || (
+    ArrayBuffer.isView(viewport) &&
+    !(viewport instanceof BigInt64Array) &&
+    !(viewport instanceof BigUint64Array) &&
+    !(viewport instanceof DataView)
+  );
+  if (!isSupportedSeq || viewport.length !== 4) return { ok: false };
+  const r0 = viewport[0], r1 = viewport[1], r2 = viewport[2], r3 = viewport[3];
+  if (
+    typeof r0 !== 'number' || typeof r1 !== 'number' || typeof r2 !== 'number' || typeof r3 !== 'number' ||
+    !Number.isFinite(r0) || !Number.isFinite(r1) || !Number.isFinite(r2) || !Number.isFinite(r3) ||
+    r2 <= 0 || r3 <= 0
+  ) {
+    return { ok: false };
+  }
+  const x0 = Math.max(0, Math.floor(r0));
+  const y0 = Math.max(0, Math.floor(r1));
+  const x1 = Math.min(w, Math.floor(r0 + r2));
+  const y1 = Math.min(h, Math.floor(r1 + r3));
+  if (x1 <= x0 || y1 <= y0) return { ok: false };
+  return { ok: true, useVp: true, vx: x0, vy: y0, vw: x1 - x0, vh: y1 - y0 };
+}
 export const EYE_UNIFORM_STRIDE = 768; // 256-byte aligned dynamic offset per stereo eye (>= 608 B struct)
 
 const CAMERA_UNIFORM_WGSL = /* wgsl */ `
@@ -1365,34 +1393,12 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     if (disposed || !Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return;
     const w = Math.floor(width);
     const h = Math.floor(height);
+    const vpCheck = validateRenderViewport(viewport, w, h);
+    if (!vpCheck.ok) return;
+    const { useVp, vx, vy, vw, vh } = vpCheck;
     ensureRenderTargets(w, h);
     if (emSensorPreset !== null) setEmSensorPreset(emSensorPreset);
     const emVec = packEmSensorUniformVec4(curEmState);
-    let vx = 0, vy = 0, vw = w, vh = h;
-    let useVp = false;
-    if (viewport !== null && viewport !== undefined) {
-      const isSupportedSeq = Array.isArray(viewport) || (
-        ArrayBuffer.isView(viewport) &&
-        !(viewport instanceof BigInt64Array) &&
-        !(viewport instanceof BigUint64Array) &&
-        !(viewport instanceof DataView)
-      );
-      if (!isSupportedSeq || viewport.length !== 4) return;
-      const r0 = Number(viewport[0]);
-      const r1 = Number(viewport[1]);
-      const r2 = Number(viewport[2]);
-      const r3 = Number(viewport[3]);
-      if (!Number.isFinite(r0) || !Number.isFinite(r1) || !Number.isFinite(r2) || !Number.isFinite(r3) || r2 <= 0 || r3 <= 0) {
-        return;
-      }
-      const x0 = Math.max(0, Math.floor(r0));
-      const y0 = Math.max(0, Math.floor(r1));
-      const x1 = Math.min(w, Math.floor(r0 + r2));
-      const y1 = Math.min(h, Math.floor(r1 + r3));
-      if (x1 <= x0 || y1 <= y0) return;
-      vx = x0; vy = y0; vw = x1 - x0; vh = y1 - y0;
-      useVp = true;
-    }
     const dynOff = (uniformSlot & 1) * EYE_UNIFORM_STRIDE;
 
     // Directional sun orthographic shadow matrix snapped to world texels to eliminate shimmer

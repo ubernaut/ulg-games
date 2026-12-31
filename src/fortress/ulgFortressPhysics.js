@@ -191,8 +191,9 @@ export function createFortressPhysics(device, world, { physicsOverride = null } 
     if (!force) {
       if (kind === 'brewery' && (world.stockpiles?.wood || 0) <= 0) return false;
       if (kind === 'forge') {
-        const needCu = matKey === 'Cu';
-        if (needCu ? (world.stockpiles?.ingotsCu || 0) <= 0 : (world.stockpiles?.ingotsFe || 0) <= 0) return false;
+        if (matKey === 'Cu' ? (world.stockpiles?.ingotsCu || 0) <= 0
+          : (matKey === 'Au' ? (world.stockpiles?.ingotsAu || 0) <= 0
+            : (world.stockpiles?.ingotsFe || 0) <= 0)) return false;
       }
       if (kind === 'mason' && (world.stockpiles?.stone || 0) <= 0) return false;
       if (kind === 'carpenter' && (world.stockpiles?.wood || 0) <= 0) return false;
@@ -209,6 +210,8 @@ export function createFortressPhysics(device, world, { physicsOverride = null } 
       if (kind === 'forge') {
         if (matKey === 'Cu') {
           if (world.stockpiles?.ingotsCu > 0) world.addStockpile('ingotsCu', -1);
+        } else if (matKey === 'Au') {
+          if (world.stockpiles?.ingotsAu > 0) world.addStockpile('ingotsAu', -1);
         } else if (world.stockpiles?.ingotsFe > 0) {
           world.addStockpile('ingotsFe', -1);
         }

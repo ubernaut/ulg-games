@@ -866,7 +866,7 @@ export function createFallbackSlipgateArena({
     armor = 100;
     attachedDecals?.clear?.();
     attachedVfx?.clear?.();
-    attachedProps?.clearProps?.();
+    attachedProps?.clearProps?.({ resetStats: true });
     attachedProps?.spawnShowcasePropsAround?.([0, 0, 32], [1, 0, 0]);
     destructionManager.restoreTerrain?.();
     overlay?.recenterPhysicsWindow([0, 0, 32]);

@@ -12,6 +12,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
+  PACIFIC_LEFT_SKIRT_M,
+  PACIFIC_OCEAN_Y,
+  PACIFIC_RIGHT_BLUFF_M,
   ROAD_HALF_WIDTH_M,
   ROAD_SHOULDER_M,
   sampleTrackAt
@@ -519,7 +522,12 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
       roughness: 0.78,
       metalness: 0.05
     });
-    const groundMat = new THREE.MeshStandardMaterial({ color: track.groundHex, roughness: 0.96, metalness: 0.0 });
+    const groundMat = new THREE.MeshStandardMaterial({
+      color: track.groundHex,
+      roughness: 0.96,
+      metalness: 0.0,
+      side: track.hasOcean ? THREE.DoubleSide : THREE.FrontSide
+    });
     const cliffMat = new THREE.MeshStandardMaterial({ color: track.cliffHex, roughness: 0.92, metalness: 0.0 });
     const puddleMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, metalness: 0.85, roughness: 0.08, transparent: true, opacity: 0.58 });
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.88 });
@@ -530,11 +538,16 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
     const trackGroup = new THREE.Group();
     const roadPos = [], roadUv = [], roadIdx = [];
     const flPos = [], flIdx = [];
-    const oceanPos = [], oceanIdx = [];
     const halfFull = ROAD_HALF_WIDTH_M + ROAD_SHOULDER_M;
     const nS = track.samples.length;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    const skirtY = PACIFIC_OCEAN_Y - 1.5;
     for (let i = 0; i < nS; i += 1) {
       const smp = track.samples[i];
+      if (smp.x < minX) minX = smp.x;
+      if (smp.x > maxX) maxX = smp.x;
+      if (smp.z < minZ) minZ = smp.z;
+      if (smp.z > maxZ) maxZ = smp.z;
       const rx = Math.cos(smp.yaw), rz = Math.sin(smp.yaw);
       roadPos.push(smp.x - rx * halfFull, smp.y, smp.z - rz * halfFull);
       roadPos.push(smp.x + rx * halfFull, smp.y, smp.z + rz * halfFull);
@@ -542,23 +555,29 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
       roadUv.push(0, v, 1, v);
 
       if (track.hasOcean) {
-        flPos.push(smp.x - rx * 42, smp.y - 3.8, smp.z - rz * 42);
-        oceanPos.push(smp.x - rx * 3200, -3.5, smp.z - rz * 3200);
-        oceanPos.push(smp.x - rx * (halfFull + 24), -3.5, smp.z - rz * (halfFull + 24));
+        flPos.push(smp.x - rx * PACIFIC_LEFT_SKIRT_M, skirtY, smp.z - rz * PACIFIC_LEFT_SKIRT_M);
+        flPos.push(smp.x - rx * halfFull, smp.y - 0.08, smp.z - rz * halfFull);
+        flPos.push(smp.x + rx * halfFull, smp.y - 0.08, smp.z + rz * halfFull);
+        flPos.push(smp.x + rx * 64, smp.y - 0.6, smp.z + rz * 64);
+        flPos.push(smp.x + rx * PACIFIC_RIGHT_BLUFF_M, skirtY, smp.z + rz * PACIFIC_RIGHT_BLUFF_M);
       } else {
         flPos.push(smp.x - rx * 145, smp.y - 0.6, smp.z - rz * 145);
+        flPos.push(smp.x - rx * halfFull, smp.y - 0.08, smp.z - rz * halfFull);
+        flPos.push(smp.x + rx * halfFull, smp.y - 0.08, smp.z + rz * halfFull);
+        flPos.push(smp.x + rx * 145, smp.y - 0.6, smp.z + rz * 145);
       }
-      flPos.push(smp.x - rx * halfFull, smp.y - 0.08, smp.z - rz * halfFull);
-      flPos.push(smp.x + rx * halfFull, smp.y - 0.08, smp.z + rz * halfFull);
-      flPos.push(smp.x + rx * 145, smp.y - 0.6, smp.z + rz * 145);
       if (i < nS - 1) {
         const a = i * 2;
         roadIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-        const b = i * 4;
-        flIdx.push(b, b + 1, b + 4, b + 1, b + 5, b + 4);
-        flIdx.push(b + 2, b + 3, b + 6, b + 3, b + 7, b + 6);
         if (track.hasOcean) {
-          oceanIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+          const b = i * 5;
+          flIdx.push(b, b + 1, b + 5, b + 1, b + 6, b + 5);
+          flIdx.push(b + 2, b + 3, b + 7, b + 3, b + 8, b + 7);
+          flIdx.push(b + 3, b + 4, b + 8, b + 4, b + 9, b + 8);
+        } else {
+          const b = i * 4;
+          flIdx.push(b, b + 1, b + 4, b + 1, b + 5, b + 4);
+          flIdx.push(b + 2, b + 3, b + 6, b + 3, b + 7, b + 6);
         }
       }
     }
@@ -576,14 +595,13 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
     trackGroup.add(tagThermal(new THREE.Mesh(flGeo, groundMat), 296, { metalness: 0.0, sunGain: 22 }));
 
     if (track.hasOcean) {
-      const oceanGeo = new THREE.BufferGeometry();
-      oceanGeo.setAttribute('position', new THREE.Float32BufferAttribute(oceanPos, 3));
-      oceanGeo.setIndex(oceanIdx);
-      oceanGeo.computeVertexNormals();
+      // Single world-aligned horizontal sea plane strictly below Pacific minimum road elevation
       const ocean = tagThermal(new THREE.Mesh(
-        oceanGeo,
-        new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.14, metalness: 0.55, side: THREE.DoubleSide })
+        new THREE.PlaneGeometry(14000, 14000),
+        new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.14, metalness: 0.55 })
       ), 278, { metalness: 0.15, sunGain: 12 });
+      ocean.rotation.x = -Math.PI * 0.5;
+      ocean.position.set((minX + maxX) * 0.5, PACIFIC_OCEAN_Y, (minZ + maxZ) * 0.5);
       trackGroup.add(ocean);
     }
 
@@ -623,9 +641,10 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
         tL.position.set(smpL.x, smpL.y - 0.2, smpL.z);
         trackGroup.add(tL);
       } else if (s % 76 === 30) {
-        const cr = sampleTrackAt(track, s, ROAD_HALF_WIDTH_M + 18);
+        const cr = sampleTrackAt(track, s, ROAD_HALF_WIDTH_M + 14 + (s % 10));
         const rock = tagThermal(new THREE.Mesh(new THREE.DodecahedronGeometry(6.5, 0), cliffMat), 302, { sunGain: 28 });
-        rock.position.set(cr.x, cr.y + 3, cr.z);
+        rock.scale.set(1.3, 0.85, 1.3);
+        rock.position.set(cr.x, cr.y + 1.0, cr.z);
         trackGroup.add(rock);
       }
     }

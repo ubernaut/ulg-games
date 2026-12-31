@@ -173,7 +173,7 @@ export function buildDwarfPrompt({
   ];
   if (perception.stockpiles) {
     const sp = perception.stockpiles;
-    lines.push(`Stockpiles: oreFe=${sp.oreFe}, ingotsFe=${sp.ingotsFe}, ale=${sp.aleBarrels}, arms=${sp.forgedArms}, coal=${sp.coal}, wood=${sp.wood}`);
+    lines.push(`Stockpiles: oreFe=${sp.oreFe}, ingotsFe=${sp.ingotsFe}, ingotsCu=${sp.ingotsCu || 0}, ingotsAu=${sp.ingotsAu || 0}, ale=${sp.aleBarrels}, arms=${sp.forgedArms}, coal=${sp.coal}, wood=${sp.wood}`);
   }
   if (activeGoalText) {
     lines.push(`ActiveGoal: ${activeGoalText}`);
@@ -440,19 +440,23 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
     return dwarf.activeGoalPlan;
   }
 
-  async function loadLocalModel(modelId = LOCAL_MODEL_OPTIONS[0].id, dwarves = []) {
+  let activeLoadPromise = null;
+  async function loadLocalModelImpl(modelId = LOCAL_MODEL_OPTIONS[0].id, dwarves = []) {
+    if (disposed) return false;
     activeModelId = modelId;
     lastError = null;
     emitStatus('loading', `Loading PeerCompute local model ${modelId}...`, 0.05);
 
     if (dwarves.length > 0 && !storesReady) {
       await initStores(dwarves);
+      if (disposed) return false;
     }
 
     if (wllama) {
       try { await wllama.exit(); } catch {}
       wllama = null;
     }
+    if (disposed) return false;
 
     let opt = LOCAL_MODEL_OPTIONS.find((o) => o.id === modelId) || LOCAL_MODEL_OPTIONS[0];
     if (opt.backend !== 'peercompute-wllama-gguf') {
@@ -460,6 +464,7 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
       return false;
     }
 
+    let inst = null;
     try {
       let modelUrl = new URL(opt.url, window.location.href).href;
       let useCache = Boolean(opt.remoteCache);
@@ -467,6 +472,7 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
       if (!opt.remoteCache) {
         try {
           const probe = await fetch(modelUrl, { method: 'HEAD' });
+          if (disposed) return false;
           if (!probe.ok) {
             const hfFallback = LOCAL_MODEL_OPTIONS.find((o) => o.id === 'qwen3-0.6b-abliterated-q4-k-m-gguf');
             if (hfFallback) {
@@ -478,6 +484,7 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
             }
           }
         } catch {
+          if (disposed) return false;
           const hfFallback = LOCAL_MODEL_OPTIONS.find((o) => o.id === 'qwen3-0.6b-abliterated-q4-k-m-gguf');
           if (hfFallback) {
             opt = hfFallback;
@@ -488,25 +495,27 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
           }
         }
       }
+      if (disposed) return false;
 
       const wasmUrl = new URL('./wllama-assets/esm/wasm/wllama.wasm', window.location.href).href;
-      wllama = new Wllama({
+      inst = new Wllama({
         default: wasmUrl,
         'single-thread/wllama.wasm': wasmUrl,
         'multi-thread/wllama.wasm': wasmUrl
       }, { suppressNativeLog: true });
-      if (typeof wllama.setCompat === 'function') wllama.setCompat(null);
+      if (typeof inst.setCompat === 'function') inst.setCompat(null);
 
       const progressCallback = ({ loaded, total }) => {
+        if (disposed) return;
         if (total > 0) {
           const frac = Math.max(0.05, Math.min(0.96, loaded / total));
           emitStatus('loading', `Loading ${opt.id}: ${Math.round(frac * 100)}% (${(loaded / 1048576).toFixed(0)}/${(total / 1048576).toFixed(0)} MB)`, frac);
         }
       };
 
-      const wantGpuLayers = (typeof wllama.isSupportWebGPU === 'function' && wllama.isSupportWebGPU()) ? 99 : 0;
+      const wantGpuLayers = (typeof inst.isSupportWebGPU === 'function' && inst.isSupportWebGPU()) ? 99 : 0;
       try {
-        await wllama.loadModelFromUrl(modelUrl, {
+        await inst.loadModelFromUrl(modelUrl, {
           n_ctx: 512,
           n_batch: 64,
           n_threads: 1,
@@ -515,9 +524,13 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
           progressCallback
         });
       } catch (gpuErr) {
+        if (disposed) {
+          try { await inst.exit(); } catch {}
+          return false;
+        }
         if (wantGpuLayers > 0) {
           console.warn('[peercompute-brain] Retrying Wllama GGUF load on WASM CPU:', gpuErr?.message || gpuErr);
-          await wllama.loadModelFromUrl(modelUrl, {
+          await inst.loadModelFromUrl(modelUrl, {
             n_ctx: 512,
             n_batch: 64,
             n_threads: 1,
@@ -530,17 +543,35 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
         }
       }
 
-      if (disposed) return false;
+      if (disposed) {
+        try { await inst.exit(); } catch {}
+        return false;
+      }
+      wllama = inst;
       const modeTag = useCache ? 'HF GGUF Stream' : 'Local LLM LIVE';
       emitStatus('ready', `PeerCompute ${modeTag}: ${opt.id}`, 1.0);
       void drainQueue();
       return true;
     } catch (err) {
+      if (inst) {
+        try { await inst.exit(); } catch {}
+        if (wllama === inst) wllama = null;
+      }
+      if (disposed) return false;
       lastError = String(err?.message || err);
       console.error('[peercompute-brain] Failed to load local GGUF model:', err);
       emitStatus('error', `Local GGUF load error: ${lastError}`, 0);
       return false;
     }
+  }
+
+  function loadLocalModel(modelId = LOCAL_MODEL_OPTIONS[0].id, dwarves = []) {
+    if (disposed) return Promise.resolve(false);
+    const p = loadLocalModelImpl(modelId, dwarves).finally(() => {
+      if (activeLoadPromise === p) activeLoadPromise = null;
+    });
+    activeLoadPromise = p;
+    return p;
   }
 
   async function inferText({ system, user, fewShotPrompt, maxTokens = 56, temperature = 0.35 }) {
@@ -831,6 +862,9 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
     while (queue.length > 0) {
       const item = queue.shift();
       try { item?.resolve?.(null); } catch {}
+    }
+    if (activeLoadPromise) {
+      try { await activeLoadPromise; } catch {}
     }
     if (inFlightPromise) {
       try { await inFlightPromise; } catch {}

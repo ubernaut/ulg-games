@@ -10,7 +10,8 @@ import {
   EYE_UNIFORM_STRIDE,
   FRAME_UNIFORM_BYTES,
   FRAME_UNIFORM_EYE_RECT_OFFSET,
-  FRAME_UNIFORM_FLOATS
+  FRAME_UNIFORM_FLOATS,
+  validateRenderViewport
 } from '../../src/shared/ulgPbrGpuRenderer.js';
 
 test('computeStereoEyePoses separates left and right eyes by exact IPD along camera right axis', () => {
@@ -357,13 +358,31 @@ test('pollInput retains largest-magnitude axis across multiple same-hand sources
   }
 });
 
-test('computeStereoEyePoses clamps ipdM <= 0.25 and rejects null/empty string as default (Loop 9)', () => {
+test('computeStereoEyePoses clamps ipdM <= 0.25 and rejects non-numbers (Loop 9-10)', () => {
   const clamped = computeStereoEyePoses([0, 1.6, 0], [0, 0, -1], [0, 1, 0], 4.2);
   assert.equal(clamped.ipdM, 0.25);
-  const fromNull = computeStereoEyePoses([0, 1.6, 0], [0, 0, -1], [0, 1, 0], null);
-  assert.equal(fromNull.ipdM, DEFAULT_IPD_M);
-  const fromEmpty = computeStereoEyePoses([0, 1.6, 0], [0, 0, -1], [0, 1, 0], '');
-  assert.equal(fromEmpty.ipdM, DEFAULT_IPD_M);
+  for (const bad of [null, '', false, true, '0.01', NaN]) {
+    const res = computeStereoEyePoses([0, 1.6, 0], [0, 0, -1], [0, 1, 0], bad);
+    assert.equal(res.ipdM, DEFAULT_IPD_M, `expected default IPD for ${String(bad)}`);
+  }
   const fromZero = computeStereoEyePoses([0, 1.6, 0], [0, 0, -1], [0, 1, 0], 0);
   assert.equal(fromZero.ipdM, 0);
+});
+
+test('validateRenderViewport rejects BigInt/DataView/booleans/empty rects and clips valid rects (Loop 10)', () => {
+  assert.deepEqual(validateRenderViewport(null, 1280, 720), { ok: true, useVp: false, vx: 0, vy: 0, vw: 1280, vh: 720 });
+  assert.deepEqual(validateRenderViewport([10, 20, 640, 700], 1280, 720), { ok: true, useVp: true, vx: 10, vy: 20, vw: 640, vh: 700 });
+  assert.deepEqual(validateRenderViewport(new Float32Array([-10, 0, 100, 50]), 1280, 720), { ok: true, useVp: true, vx: 0, vy: 0, vw: 90, vh: 50 });
+  assert.equal(validateRenderViewport(new BigInt64Array([0n, 0n, 100n, 100n]), 1280, 720).ok, false);
+  assert.equal(validateRenderViewport(new BigUint64Array([0n, 0n, 100n, 100n]), 1280, 720).ok, false);
+  assert.equal(validateRenderViewport(new DataView(new ArrayBuffer(16)), 1280, 720).ok, false);
+  assert.equal(validateRenderViewport([0, 0, false, 100], 1280, 720).ok, false);
+  assert.equal(validateRenderViewport(['0', 0, 100, 100], 1280, 720).ok, false);
+  assert.equal(validateRenderViewport([0, 0, 0, 100], 1280, 720).ok, false);
+  assert.equal(validateRenderViewport([2000, 0, 100, 100], 1280, 720).ok, false);
+
+  const src = readFileSync(new URL('../../src/shared/ulgPbrGpuRenderer.js', import.meta.url), 'utf8');
+  const rf = src.slice(src.indexOf('function renderFrame('));
+  assert.ok(rf.indexOf('validateRenderViewport(viewport, w, h)') < rf.indexOf('ensureRenderTargets(w, h)'), 'viewport check must run before ensureRenderTargets');
+  assert.ok(src.includes('view: viewmodelDepthView'), 'Pass 5 must bind isolated viewmodelDepthView');
 });

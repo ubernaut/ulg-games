@@ -304,6 +304,8 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
   function markPlayerFinished() {
     if (player.finished) return;
     player.finished = true;
+    player.wipeoutTimer = 0;
+    player.rollRad = 0;
     player.finishOrder = ++finishOrderCounter;
     player.finishTimeS = simTimeS;
     const pos = getPosition();
@@ -357,12 +359,12 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
         player.yAir += player.vyAir * dt;
         if (player.yAir <= 0) {
           player.yAir = 0;
-          if (player.vyAir < -6.0) emit({ kind: 'landing_sparks', posWorld: [tr.x, tr.y + 0.1, tr.z] });
+          if (player.vyAir < -6.0) emit({ kind: 'landing_sparks', posWorld: [tr.x, tr.y + 0.1, tr.z], fwdWorld: [tr.fwdX, 0, tr.fwdZ] });
           player.vyAir = 0;
         }
       }
       if (player.speedMs > 8 && Math.random() < 0.65) {
-        emit({ kind: 'scrape_sparks', posWorld: [tr.x, tr.y + 0.15, tr.z], speedMs: player.speedMs });
+        emit({ kind: 'scrape_sparks', posWorld: [tr.x, tr.y + 0.15, tr.z], fwdWorld: [tr.fwdX, 0, tr.fwdZ], speedMs: player.speedMs });
       }
       if (player.wipeoutTimer <= 0) {
         player.rollRad = 0;
@@ -574,7 +576,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
       if (!player.finished && !player.wrecked && player.wipeoutTimer <= 0 && player.yAir < 1.3 && Math.abs(car.s - player.s) < 3.4 && Math.abs(car.lateral - player.lateral) < 1.75) {
         car.wreckTimer = 3.0;
         const ctr = sampleTrackAt(track, car.s, car.lateral);
-        emit({ kind: 'car_crash', posWorld: [ctr.x, ctr.y + 1.0, ctr.z], speedMs: player.speedMs });
+        emit({ kind: 'car_crash', posWorld: [ctr.x, ctr.y + 1.0, ctr.z], fwdWorld: [ctr.fwdX, 0, ctr.fwdZ], speedMs: player.speedMs });
         triggerWipeout(player, 'traffic', Math.sign(player.lateral - car.lateral || 1));
       }
       for (const r of rivals) {

@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ROAD_TRACK_ORDER, buildRoadTrack, sampleTrackAt, ROAD_TRACKS } from '../../src/roadrash/roadTrack.js';
+import {
+  PACIFIC_OCEAN_Y,
+  PACIFIC_RIGHT_BLUFF_M,
+  ROAD_TRACK_ORDER,
+  ROAD_TRACKS,
+  buildRoadTrack,
+  sampleTrackAt
+} from '../../src/roadrash/roadTrack.js';
 import {
   getRoadRashMaterialBank,
   createRoadRashSimulation
@@ -230,4 +237,28 @@ test('ULG-Rash Loop 9: immediate wipeout finish priority & airborne rival attack
   const stamBefore = simAir.player.stamina;
   simAir.step(0.05, {});
   assert.equal(simAir.player.stamina, stamBefore, 'airborne player must be immune to ground rival melee swings');
+});
+
+test('ULG-Rash Loop 10: Pacific elevation clears ocean plane with zero curve self-intersection & finish clears wipeoutTimer', () => {
+  const tr = buildRoadTrack('pacific');
+  let minY = Infinity;
+  let maxAbsK = 0;
+  for (const s of tr.samples) {
+    if (s.y < minY) minY = s.y;
+    if (Math.abs(s.curvature) > maxAbsK) maxAbsK = Math.abs(s.curvature);
+  }
+  assert.ok(minY >= 2.0, `Pacific minY=${minY} should remain comfortably elevated`);
+  assert.ok(minY - PACIFIC_OCEAN_Y >= 3.5, `Pacific clearance above ocean too small: ${minY - PACIFIC_OCEAN_Y}`);
+  const minTurnRadius = 1 / maxAbsK;
+  assert.ok(minTurnRadius > PACIFIC_RIGHT_BLUFF_M, `minTurnRadius=${minTurnRadius} must exceed bluff skirt ${PACIFIC_RIGHT_BLUFF_M}`);
+
+  const sim = createRoadRashSimulation(tr);
+  sim.player.s = tr.lengthM - 5;
+  sim.player.speedMs = 30;
+  sim.player.wipeoutTimer = 1.8;
+  sim.player.rollRad = 0.9;
+  sim.step(0.05, {});
+  assert.equal(sim.player.finished, true);
+  assert.equal(sim.player.wipeoutTimer, 0, 'finishing mid-wipeout must clear wipeoutTimer for cockpit camera & audio');
+  assert.equal(sim.player.rollRad, 0, 'finishing mid-wipeout must level bike rollRad');
 });

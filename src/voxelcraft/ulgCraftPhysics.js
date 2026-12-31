@@ -189,11 +189,11 @@ export function createCraftPhysics(device, world) {
       if (world.inBounds(x, y + 1, z) && !world.isSolid(x, y + 1, z)) {
         ry = y + 1;
       } else {
-        let foundY = y;
+        let foundY = -1;
         for (let ty = y + 1; ty < Math.min(world.dims?.[1] || 48, y + 6); ty += 1) {
           if (world.inBounds(x, ty, z) && !world.isSolid(x, ty, z)) { foundY = ty; break; }
         }
-        ry = foundY;
+        ry = foundY >= 0 ? foundY : Math.min((world.dims?.[1] || 48) - 2, Math.max(y + 1, world.findSurfaceY(x, z) + 1));
       }
     }
     const rz = z;
@@ -436,6 +436,18 @@ export function createCraftPhysics(device, world) {
     smeltedCount += 1;
     if (res.recipe.spawnThermite) {
       triggerThermiteReaction(51, 22, 51, { preserveCrucible: true });
+    } else if (res.recipe.id === 'ref_na_h2o') {
+      reactionEvents += 1;
+      lastRxnEquation = res.recipe.equation;
+      spawnBlockDebris(51, 23.1, 51, 'Na', 1350.0, [0, 4.4, 0], 14, 0.16);
+      spawnBlockDebris(51, 23.2, 51, 'H2O', 385.0, [0, 3.6, 0], 10, 0.16);
+      physics.injectBlastAndThermal({
+        posM: [51.5, 23.0, 51.5],
+        radiusM: 2.8,
+        energyJ: 3.4e5,
+        peakPressurePa: 1.1e6,
+        heatJ: Math.max(4.0e6, (res.recipe.enthalpyJKg || 4.0e6))
+      });
     } else {
       physics.injectBlastAndThermal({
         posM: [51.5, 22.8, 51.5],

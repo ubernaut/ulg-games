@@ -12,12 +12,12 @@ one task in that task's `Acceptance checks` section.
 - ICC executable verification gates (`architecture-verify`, `test-execution-oracle`, `completion-oracle --target ulg-games-suite`, `production-audit`, `guard-diff`, `gate-semantics-audit`, `find-stubbed-prod-paths`) and a read-only adversarial subagent audit run after each loop deploy.
 - External repositories (`/home/cos/projects/ulg`, `/home/cos/projects/peercompute`) and user-owned `plan/plan.md` remain unmodified.
 
-## Latest baseline run (2026-12-31, Loop 9)
+## Latest baseline run (2026-12-31, Loop 10 — Final Certification)
 
-- `npm test`: **42/42 passed** (`734 ms`, adds magma intake drain guard, `looseItems <= 96`, `stokeSmelter`/`craftAtWorkshop` strict gates, unreachable `HAUL` release, post-`dispose()` null brain, balanced Craft stoichiometry & zero orphan outputs, vitrified `SiO2_glass` non-double-count, `computeStereoEyePoses` clamping & `null`/`''`, immediate wipeout finish priority, and airborne rival attack immunity).
-- `npm run build`: **passed** (`vite v8.4.6`, `471 ms`).
-- `npm run test:e2e`: **10/10 passed** (`0` errors; `9/10` initial run + `roadrash.e2e.mjs` `1/1` in `8.3s` after garage HUD settle fix; verifies Craft HUD-button + WASD movement, desktop-stereo `.ulg-touch-toggle` hidden across all 4 games, Quake `#fb-crosshair-r` at `75%` + left-eye `.fb-status-bar`, Road Rash `.em-scale-bar.preset-uv` + garage pause).
-- `npm run test:videocap`: **4/4 passed** (`59.1s`, `0` errors; all 4 Loop 9 WebMs + 5 key PNGs visually reviewed via `read_file`).
+- `npm test`: **44/44 passed** (`1111 ms` / `710 ms`, adds Pacific elevation/ocean-plane/turn-radius/wipeout-clear invariants, strict `typeof === 'number'` `computeStereoEyePoses` rejection, `validateRenderViewport` + Pass 5 `viewmodelDepthView` contract, and `ingotsAu` forge/prompt assertions).
+- `npm run build`: **passed** (`vite v8.4.6`, `580 ms`).
+- `npm run test:e2e`: **10/10 passed** (`1.9m`, `0` errors across Hub, Quake, Quake Fallback, Craft, Fortress, and Road Rash).
+- `npm run test:videocap`: **4/4 passed** (`58.6s`, `0` errors; Road Rash re-verified `1/1` in `13.4s` after Sierra `groundMat` `FrontSide` fix; all 4 final WebMs + 5 stereo/highway PNGs visually reviewed via `read_file`).
 
 ## Special environments or fixtures
 

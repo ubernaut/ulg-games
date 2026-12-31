@@ -411,15 +411,18 @@ async function main() {
     const dt = Math.min(0.05, Math.max(0.001, now - lastT));
     lastT = now;
 
+    const garageOpen = Boolean(garageModal && !garageModal.classList.contains('hidden'));
     if (bannerTimer > 0) {
       bannerTimer -= dt;
       if (bannerTimer <= 0) bannerEl?.classList.remove('show');
     }
-    if (autoNitroTimer > 0) autoNitroTimer = Math.max(0, autoNitroTimer - dt);
+    if (!garageOpen && autoNitroTimer > 0) autoNitroTimer = Math.max(0, autoNitroTimer - dt);
 
     const xrIn = xrManager.pollInput(dt);
-    if (xrIn.fire && !prevXrFire) sim?.triggerAttack();
-    if (xrIn.altFire && !prevXrAlt) sim?.triggerKick();
+    if (!garageOpen) {
+      if (xrIn.fire && !prevXrFire) sim?.triggerAttack();
+      if (xrIn.altFire && !prevXrAlt) sim?.triggerKick();
+    }
     if (xrIn.buttonA && !prevXrBtnA) setCameraMode(state.cameraMode === 'cockpit' ? 'chase' : 'cockpit');
     if (xrIn.buttonB && !prevXrBtnB) cycleVisor();
     prevXrFire = Boolean(xrIn.fire);
@@ -435,7 +438,6 @@ async function main() {
     steer = Math.max(-1, Math.min(1, steer));
     const nitro = keys.has('ShiftLeft') || keys.has('ShiftRight') || autoNitroTimer > 0 || Boolean(xrIn.gripRight);
 
-    const garageOpen = Boolean(garageModal && !garageModal.classList.contains('hidden'));
     if (!garageOpen) {
       sim.step(dt, { throttle, brake, steer, nitro });
     }
@@ -449,13 +451,14 @@ async function main() {
       lastGear = curGear;
     }
     const raceEnded = Boolean(sim.player.finished || sim.player.busted || sim.player.wrecked);
+    const silent = raceEnded || garageOpen;
     audio.update({
-      speedMs: raceEnded ? 0 : sim.player.speedMs,
+      speedMs: silent ? 0 : sim.player.speedMs,
       gear: curGear,
-      rpmPct: raceEnded ? 0 : Math.min(100, ((sim.player.speedMs % 13) / 13) * 85 + (nitro ? 15 : 0)),
-      nitroActive: !raceEnded && Boolean(sim.player.nitroActive),
-      wipeout: sim.player.wipeoutTimer > 0,
-      copDistM: raceEnded ? 999 : Math.abs(sim.cop.s - sim.player.s),
+      rpmPct: silent ? 0 : Math.min(100, ((sim.player.speedMs % 13) / 13) * 85 + (nitro ? 15 : 0)),
+      nitroActive: !silent && Boolean(sim.player.nitroActive),
+      wipeout: !silent && sim.player.wipeoutTimer > 0,
+      copDistM: silent ? 999 : Math.abs(sim.cop.s - sim.player.s),
       dtS: dt
     });
     if ((sim.player.busted || sim.player.wrecked || sim.player.finished) && !state.finishState) {

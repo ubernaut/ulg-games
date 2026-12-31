@@ -324,12 +324,17 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
         fortressPhysics.stokeSmelter(Math.random() > 0.4 ? 'Fe' : 'Cu');
       } else if (d.currentAction === 'CRAFT') {
         const wsKind = d.role === 'Mason' ? 'mason' : (d.role === 'Woodcutter' ? 'carpenter' : 'forge');
-        const forgeMat = (world.stockpiles?.ingotsFe || 0) > 0 ? 'Fe' : ((world.stockpiles?.ingotsCu || 0) > 0 ? 'Cu' : 'Fe');
+        const forgeMat = (world.stockpiles?.ingotsFe || 0) > 0
+          ? 'Fe'
+          : ((world.stockpiles?.ingotsCu || 0) > 0
+            ? 'Cu'
+            : ((world.stockpiles?.ingotsAu || 0) > 0 ? 'Au' : 'Fe'));
         const wsMat = wsKind === 'mason' ? 'CaCO3' : (wsKind === 'carpenter' ? 'C10H14O5' : forgeMat);
         const crafted = fortressPhysics.craftAtWorkshop(wsKind, wsMat);
         if (crafted && wsKind === 'forge') {
           d.mood = Math.min(100, d.mood + 12);
-          onLog?.(`[FORGE] ${d.name} forged a Masterwork ${wsMat === 'Cu' ? 'Copper' : 'Steel'} arm!`);
+          const armLabel = wsMat === 'Au' ? 'Gold' : (wsMat === 'Cu' ? 'Copper' : 'Steel');
+          onLog?.(`[FORGE] ${d.name} forged a Masterwork ${armLabel} arm!`);
         }
       } else if (d.currentAction === 'BREW') {
         fortressPhysics.craftAtWorkshop('brewery', 'Cu');

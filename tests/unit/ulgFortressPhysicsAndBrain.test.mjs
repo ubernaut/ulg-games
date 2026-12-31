@@ -250,7 +250,16 @@ test('Fortress Loop 9: magma intake never duplicates, item cap <=96, smelter/wor
   assert.equal(w.stockpiles.coal, coalBefore);
   assert.equal(fp.stokeSmelter('Au'), true, 'gold ore smelts cleanly');
   assert.equal(w.stockpiles.ingotsAu, 1, 'smelting Au increments ingotsAu stockpile');
+  assert.equal(fp.craftAtWorkshop('forge', 'Au'), true, 'forge consumes ingotsAu for gold masterwork');
+  assert.equal(w.stockpiles.ingotsAu, 0, 'forging Au decrements ingotsAu');
+  assert.equal(fp.craftAtWorkshop('forge', 'Au'), false, 'forge rejects Au craft when ingotsAu is empty');
   assert.equal(fp.craftAtWorkshop('nonexistent', 'Fe'), false, 'unknown workshop kind must return false');
+
+  const promptCheck = buildDwarfPrompt({
+    dwarf: { name: 'Urist', role: 'Miner', traits: 'brave', pos: [20, 10, 20], energy: 90, thirst: 90, mood: 90 },
+    perception: { localTempK: 295, maxStressNearby: 0.1, mineCount: 0, pillarCount: 0, chopCount: 0, hazards: [], stockpiles: { oreFe: 2, ingotsFe: 1, ingotsCu: 3, ingotsAu: 2, aleBarrels: 1, forgedArms: 1, coal: 4, wood: 5 } }
+  });
+  assert.ok(promptCheck.user.includes('ingotsCu=3') && promptCheck.user.includes('ingotsAu=2'), 'prompt includes Cu and Au ingot stockpiles');
 
   // Unreachable HAUL item must not be permanently reserved
   w.looseItems.length = 0;

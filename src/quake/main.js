@@ -137,6 +137,21 @@ async function main() {
   const loadingFallbackTimer = setTimeout(() => {
     if (loadingOverlay && loadingOverlay.parentNode) revealHud();
   }, 8000);
+  let activeCleanupRefs = { xrManager: null, overlay: null, arena: null, propsManager: null, decalsManager: null, vfxManager: null };
+  let cleanedUp = false;
+  const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    clearTimeout(loadingFallbackTimer);
+    try { activeCleanupRefs.xrManager?.dispose?.(); } catch {}
+    try { activeCleanupRefs.arena?.dispose?.(); } catch {}
+    try { activeCleanupRefs.vfxManager?.dispose?.(); } catch {}
+    try { activeCleanupRefs.decalsManager?.dispose?.(); } catch {}
+    try { activeCleanupRefs.propsManager?.dispose?.(); } catch {}
+    try { activeCleanupRefs.overlay?.dispose?.(); } catch {}
+  };
+  window.addEventListener('pagehide', cleanup);
+  window.addEventListener('beforeunload', cleanup);
 
   try {
     const destruction = createQuakeDestructionManager({
@@ -231,7 +246,12 @@ async function main() {
     };
     state.setVisor = setVisor;
 
+    const isFormEl = (el) => el && ['SELECT', 'INPUT', 'TEXTAREA'].includes(el.tagName);
+    document.querySelectorAll('.hud-btn').forEach((btn) => {
+      btn.addEventListener('click', () => btn.blur());
+    });
     window.addEventListener('keydown', (e) => {
+      if (isFormEl(e.target) || isFormEl(document.activeElement)) return;
       if (e.code === 'KeyV') cycleVisor();
     });
     visorBtn?.addEventListener('click', cycleVisor);
@@ -265,6 +285,7 @@ async function main() {
     state.toggleFlashlight = toggleFlashlight;
     flashBtn?.addEventListener('click', toggleFlashlight);
     window.addEventListener('keydown', (e) => {
+      if (isFormEl(e.target) || isFormEl(document.activeElement)) return;
       if (e.code === 'KeyF') toggleFlashlight();
     });
 
@@ -438,22 +459,20 @@ async function main() {
       attachFlashlight(arena.scene);
       activeWebGlCanvas = arena.renderer.domElement;
       xrManager = await wireXrManager(arena.renderer);
-      state.triggerTestBlast = arena.fireBlast;
+      activeCleanupRefs = { xrManager, overlay, arena, propsManager, decalsManager, vfxManager };
+      const fireFallbackBlast = () => arena.fireBlast({ bypassCooldown: true });
+      state.triggerTestBlast = fireFallbackBlast;
       state.triggerLightningArc = arena.fireLightning;
       state.spawnProps = () => propsManager.spawnShowcasePropsAround(arena.originQ, arena.getForward());
       state.giveArsenal = () => arena.setWeapon?.(2);
       state.resetTerrain = () => {
         destruction.restoreTerrain();
-        arena.resetArena?.();
-        decalsManager?.clear();
-        vfxManager?.clear();
         overlay?.physics?.clearParticles?.();
-        propsManager.clearProps({ resetStats: true });
-        propsManager.spawnShowcasePropsAround(arena.originQ, arena.getForward());
+        arena.resetArena?.();
       };
       state.ready = true;
 
-      document.getElementById('btn-blast')?.addEventListener('click', state.triggerTestBlast);
+      document.getElementById('btn-blast')?.addEventListener('click', fireFallbackBlast);
       document.getElementById('btn-lightning')?.addEventListener('click', state.triggerLightningArc);
       document.getElementById('btn-props')?.addEventListener('click', state.spawnProps);
       document.getElementById('btn-reset')?.addEventListener('click', state.resetTerrain);
@@ -464,7 +483,7 @@ async function main() {
         onMove: arena.setTouchMove,
         onLook: arena.applyTouchLook,
         actions: [
-          { label: 'Blast', onPress: arena.fireBlast },
+          { label: 'Blast', onPress: fireFallbackBlast },
           { label: 'Zap', onPress: arena.fireLightning },
           { label: 'Visor', onPress: cycleVisor }
         ]
@@ -493,6 +512,7 @@ async function main() {
     const decalsManager = createQuakeDecalManager(scene);
     const vfxManager = createQuakeVfxManager(scene);
     const xrManager = await wireXrManager(renderer);
+    activeCleanupRefs = { xrManager, overlay, arena: null, propsManager, decalsManager, vfxManager };
     let detonatedExploboxes = new WeakSet();
     let prevSvName = '';
     let prevSvTime = -1;

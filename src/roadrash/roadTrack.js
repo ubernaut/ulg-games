@@ -8,6 +8,9 @@ export const ROAD_WIDTH_M = 13.5;
 export const ROAD_HALF_WIDTH_M = ROAD_WIDTH_M * 0.5;
 export const ROAD_SHOULDER_M = 2.8;
 export const TRACK_STEP_M = 4.0;
+export const PACIFIC_OCEAN_Y = -1.5;
+export const PACIFIC_LEFT_SKIRT_M = 42;
+export const PACIFIC_RIGHT_BLUFF_M = 74;
 
 export const ROAD_TRACK_ORDER = Object.freeze(['pacific', 'sierra', 'redwood']);
 
@@ -19,10 +22,11 @@ export const ROAD_TRACKS = Object.freeze({
     prizeCash: 600,
     skyTop: 0x1d4ed8,
     skyHorizon: 0xfdba74,
-    fogHex: 0xcbd5e1,
+    fogHex: 0xe8cca6,
     groundHex: 0x8b7e5b,
     cliffHex: 0x7c6f5d,
     hasOcean: true,
+    baseElevationM: 16.0,
     treeKind: 'palm',
     sunHex: 0xfff0d4,
     curveAmp1: 0.0082,
@@ -97,7 +101,7 @@ export function buildRoadTrack(trackId = 'pacific') {
       Math.sin(s * 0.0041 + spec.seed * 0.1) * spec.curveAmp1 +
       Math.sin(s * 0.0112 + spec.seed * 0.37) * spec.curveAmp2
     );
-    const y = env * (
+    const y = (spec.baseElevationM || 0) + env * (
       Math.sin(s * 0.0085 + spec.seed * 0.2) * spec.hillAmp1 +
       Math.sin(s * 0.0235 + spec.seed * 0.45) * spec.hillAmp2
     );

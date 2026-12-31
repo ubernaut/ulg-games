@@ -51,8 +51,9 @@ export function computeStereoEyePoses(eyePos, forward, up = [0, 1, 0], ipdM = DE
   }
   const r = norm3(cross3(f, uRef), [1, 0, 0]);
   const uOrtho = norm3(cross3(r, f), [0, 1, 0]);
-  const isValidIpd = ipdM !== null && ipdM !== undefined && ipdM !== '' && Number.isFinite(Number(ipdM)) && Number(ipdM) >= 0;
-  const safeIpd = isValidIpd ? Math.min(0.25, Number(ipdM)) : DEFAULT_IPD_M;
+  const safeIpd = (typeof ipdM === 'number' && Number.isFinite(ipdM) && ipdM >= 0)
+    ? Math.min(0.25, ipdM)
+    : DEFAULT_IPD_M;
   const half = safeIpd * 0.5;
   const base = eyePos || [0, 1.6, 0];
   return {
@@ -83,8 +84,9 @@ export function createUlgWebXrManager({
   let buttonEl = null;
   let sessionEpoch = 0;
   let enteringPromise = null;
-  const isValidMgrIpd = ipdM !== null && ipdM !== undefined && ipdM !== '' && Number.isFinite(Number(ipdM)) && Number(ipdM) >= 0;
-  const safeIpdM = isValidMgrIpd ? Math.min(0.25, Number(ipdM)) : DEFAULT_IPD_M;
+  const safeIpdM = (typeof ipdM === 'number' && Number.isFinite(ipdM) && ipdM >= 0)
+    ? Math.min(0.25, ipdM)
+    : DEFAULT_IPD_M;
   let disposed = false;
   const endedSessions = new WeakSet();
 
