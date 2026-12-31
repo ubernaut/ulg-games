@@ -195,3 +195,45 @@ canvas {
 .hud-btn-accent:hover {
   background: #fb923c;
 }
+
+.em-scale {
+  position: fixed;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 25;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(11, 15, 24, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+.em-scale.hidden { display: none; }
+.em-band {
+  font: 700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.06em;
+  color: #7dd3fc;
+}
+.em-bar-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 7px;
+  height: 132px;
+}
+.em-gradient {
+  width: 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: linear-gradient(180deg, #fffde0 0%, #fbbf24 24%, #f97316 50%, #7c2d8a 76%, #0f172a 100%);
+}
+.em-ticks {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font: 700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #e2e8f0;
+}

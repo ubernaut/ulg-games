@@ -46,10 +46,16 @@ const parms = {
 const VISOR_ORDER = ['vis', 'ir', 'uv', 'xray', 'radio'];
 const VISOR_CSS = {
   vis: 'none',
-  ir: 'grayscale(0.6) sepia(0.85) hue-rotate(195deg) saturate(2.1) contrast(1.3) brightness(0.8)',
+  ir: 'grayscale(0.9) contrast(1.34) brightness(0.68) sepia(0.35) hue-rotate(185deg) saturate(2.25)',
   uv: 'contrast(1.35) saturate(1.9) hue-rotate(175deg) brightness(0.95)',
   xray: 'grayscale(1) contrast(1.65) invert(0.85) brightness(0.9)',
   radio: 'sepia(0.8) hue-rotate(155deg) saturate(2.1) contrast(1.25)'
+};
+const VISOR_BAND = {
+  ir: 'FLIR LWIR · 8–14 μm',
+  uv: 'ULTRAVIOLET · 100–380 nm',
+  xray: 'X-RAY · 0.01–10 nm',
+  radio: 'RADIO · 1 mm–100 m'
 };
 
 function installPbrLighting(targetScene, targetRenderer) {
@@ -181,6 +187,8 @@ async function main() {
     let propsManager = null;
     let activeWebGlCanvas = null;
 
+    const emScaleEl = document.getElementById('em-scale');
+    const emBandEl = document.getElementById('em-band');
     const setVisor = (presetKey) => {
       const k = VISOR_ORDER.includes(presetKey) ? presetKey : 'vis';
       state.visorPreset = k;
@@ -188,6 +196,10 @@ async function main() {
       if (visorBtn) visorBtn.textContent = `Visor: ${k.toUpperCase()}`;
       if (activeWebGlCanvas) {
         activeWebGlCanvas.style.filter = VISOR_CSS[k] || 'none';
+      }
+      if (emScaleEl) {
+        emScaleEl.classList.toggle('hidden', k === 'vis');
+        if (emBandEl && VISOR_BAND[k]) emBandEl.textContent = VISOR_BAND[k];
       }
       return k;
     };
