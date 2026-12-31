@@ -238,6 +238,15 @@ canvas {
   color: #e2e8f0;
 }
 
+.fluid-tint {
+  position: fixed;
+  inset: 0;
+  z-index: 18;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.14s linear, background-color 0.14s linear;
+}
+
 .blast-vignette {
   position: fixed;
   inset: 0;

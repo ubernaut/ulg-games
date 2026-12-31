@@ -164,7 +164,7 @@ export function createQuakeDecalManager(scene) {
     let emissiveMap = tex.blastEmissive;
     let emissiveColor = 0xff6a14;
     let baseEmissive = 1.45;
-    let coolDurationS = 3.2;
+    let coolDurationS = 2.2;
     let size = Math.max(46, Math.min(130, radiusQ * 1.15));
 
     if (weaponKind === 'fracture') {
@@ -262,8 +262,9 @@ export function createQuakeDecalManager(scene) {
     for (const d of decals) {
       if (d.baseEmissive > 0 && d.ageS < d.coolDurationS) {
         d.ageS += dtS;
-        const cool = Math.max(0, 1 - d.ageS / d.coolDurationS);
-        d.mat.emissiveIntensity = d.baseEmissive * cool * cool;
+        const u = Math.min(1, d.ageS / d.coolDurationS);
+        const cool = Math.pow(Math.max(0, 1 - u), 2.4);
+        d.mat.emissiveIntensity = u >= 0.99 ? 0 : d.baseEmissive * cool;
       }
     }
     for (const slot of lightPool) {

@@ -15,8 +15,9 @@ import { COM_InitArgv } from './engine/common.js';
 import { Host_Init, Host_Frame } from './engine/host.js';
 import { COM_FetchPak, COM_AddPack, COM_LoadPackFile, COM_PreloadMaps, COM_SetLooseFileBasePath } from './engine/pak.js';
 import { Cbuf_AddText } from './engine/cmd.js';
-import { cls, cl } from './engine/client.js';
+import { cls, cl, CSHIFT_CONTENTS } from './engine/client.js';
 import { sv } from './engine/server.js';
+import { PR_GetString } from './engine/progs.js';
 import { scene, camera } from './engine/gl_rmain.js';
 import { r_origin, vpn, vup } from './engine/render.js';
 import { renderer } from './engine/vid.js';
@@ -225,9 +226,11 @@ async function main() {
     const scanLabel = document.getElementById('scan-label');
     const scanFill = document.getElementById('scan-fill');
     const vignetteEl = document.getElementById('blast-vignette');
+    const fluidTintEl = document.getElementById('fluid-tint');
     const flashBtn = document.getElementById('btn-flash');
     let flashlightSpot = null;
     let vignetteAlpha = 0;
+    let submergedFluidLabel = null;
 
     const attachFlashlight = (targetScene) => {
       if (!targetScene) return;
@@ -263,7 +266,11 @@ async function main() {
       }
 
       if (scanLabel && scanFill && scanEl) {
-        if (hit) {
+        if (submergedFluidLabel) {
+          scanLabel.textContent = submergedFluidLabel;
+          scanFill.style.width = '100%';
+          scanEl.classList.toggle('hot', submergedFluidLabel.startsWith('FeMgSiO4'));
+        } else if (hit) {
           scanLabel.textContent = `${hit.matKey} · ${hit.rho0.toFixed(0)} kg/m³ · ${hit.tempK.toFixed(0)} K · ${hit.integrityPct}%`;
           scanFill.style.width = `${hit.integrityPct}%`;
           scanEl.classList.toggle('hot', hit.tempK > hit.tMelt * 0.65);
@@ -451,6 +458,39 @@ async function main() {
       },
       onImpact({ posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind, liquidReaction }) {
         propsManager?.damagePropsAt(posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind);
+        if (weaponKind === 'explosion' && Array.isArray(sv?.edicts)) {
+          for (let i = 2; i < sv.edicts.length; i += 1) {
+            const e = sv.edicts[i];
+            if (!e?.v?.origin || e.free) continue;
+            const clsName = String(PR_GetString?.(e.v.classname) || '');
+            if (!clsName.includes('explobox')) continue;
+            const dx = e.v.origin[0] - posQ[0];
+            const dy = e.v.origin[1] - posQ[1];
+            const dz = e.v.origin[2] - posQ[2];
+            if (Math.hypot(dx, dy, dz) <= 96) {
+              const bPos = [e.v.origin[0], e.v.origin[1], e.v.origin[2] + 16];
+              destruction.recordPropExplosion();
+              overlay?.physics?.injectBlastAndThermal({
+                posM: destruction.quakeToUlgPos(bPos),
+                radiusM: 2.8,
+                energyJ: 7.5e5,
+                peakPressurePa: 2.6e6,
+                heatJ: 7.2e6,
+                impulseScale: 0.00028
+              });
+              const uB = destruction.quakeToUlgPos(bPos);
+              overlay?.physics?.spawnMpmCluster({
+                positions: Array.from({ length: 14 }, () => [uB[0] + (Math.random() - 0.5) * 0.4, uB[1] + Math.random() * 0.4, uB[2] + (Math.random() - 0.5) * 0.4]),
+                velocities: Array.from({ length: 14 }, () => [(Math.random() - 0.5) * 11, 4 + Math.random() * 8, (Math.random() - 0.5) * 11]),
+                matKeyOrId: 'Fe',
+                tempK: 1950,
+                radiusM: 0.032,
+                damageInit: 0.7
+              });
+              vfxManager.spawnExplosionVfx(bPos, 112, 'explosion');
+            }
+          }
+        }
         if (liquidReaction === 'steam') {
           for (let i = 0; i < 4; i += 1) vfxManager.spawnSmokePuff(posQ, 44, 0xdbeafe, 0.56, 42);
         } else if (liquidReaction === 'caustic') {
@@ -609,6 +649,22 @@ async function main() {
       if (vignetteAlpha > 0 && vignetteEl) {
         vignetteAlpha = Math.max(0, vignetteAlpha - dt * 1.8);
         vignetteEl.style.opacity = String(vignetteAlpha.toFixed(2));
+      }
+      // Subtle Beer-Lambert tint when submerged in Quake water / slime / lava
+      if (fluidTintEl && cl?.cshifts?.[CSHIFT_CONTENTS]) {
+        const cs = cl.cshifts[CSHIFT_CONTENTS];
+        const pct = Number(cs.percent) || 0;
+        if (pct > 15 && Array.isArray(cs.destcolor)) {
+          const [cr, cg, cb] = cs.destcolor;
+          fluidTintEl.style.backgroundColor = `rgba(${cr}, ${cg}, ${cb}, 0.24)`;
+          fluidTintEl.style.opacity = String(Math.min(0.85, pct / 130).toFixed(2));
+          if (cr > cg + 40) submergedFluidLabel = 'FeMgSiO4 (magma) · 1550 K · SUBMERGED';
+          else if (cg > cr + 25 && cg > cb + 20) submergedFluidLabel = 'Na (caustic slime) · 310 K · SUBMERGED';
+          else submergedFluidLabel = 'H2O (water) · 288 K · SUBMERGED';
+        } else {
+          fluidTintEl.style.opacity = '0';
+          submergedFluidLabel = null;
+        }
       }
 
       const inLevel = Boolean(cl && cl.worldmodel && sv && sv.active);

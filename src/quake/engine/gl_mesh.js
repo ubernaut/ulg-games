@@ -608,18 +608,46 @@ function R_GetAliasMaterial( paliashdr, entity, hasLighting, playerSkinTexture )
 
 		const modelName = String( entity?.model?.name || paliashdr?.name || '' ).toLowerCase();
 		const isViewWeapon = modelName.includes( 'v_' );
+		const isMetalPickup = /armor|g_|w_|b_shell|b_batt|b_rock|b_nail|key|quaddama|suit|invul|invis|explobox/.test( modelName );
+		const isArmoredMonster = /knight|hknight|enforcer|soldier|ogre/.test( modelName );
+		const isOrganicMonster = /dog|zombie|demon|shambler|shalrath|wizard|fish|tarbaby|boss|player/.test( modelName );
 		const matKey = resolveQuakeEntityMaterialKey( modelName );
 		const info = getQuakeMaterialBank().getMaterialInfo( matKey );
 		const gunMaps = isViewWeapon ? getGunmetalPbrMaps() : null;
+		const aliasNormal = ! isViewWeapon ? synthesizeAliasNormalMap( texture ) : null;
+		let metalness = info.metallic;
+		let roughness = Math.max( 0.14, Math.min( 0.92, info.roughness ) );
+		if ( isViewWeapon ) {
+
+			metalness = 0.68;
+			roughness = 0.85;
+
+		} else if ( isMetalPickup ) {
+
+			metalness = 0.78;
+			roughness = 0.30;
+
+		} else if ( isArmoredMonster ) {
+
+			metalness = 0.34;
+			roughness = 0.56;
+
+		} else if ( isOrganicMonster ) {
+
+			metalness = 0.06;
+			roughness = 0.78;
+
+		}
+
 		material = new THREE.MeshStandardMaterial( {
 			map: texture,
 			color: isViewWeapon ? new THREE.Color( 0x9aa4b2 ) : new THREE.Color( 0xffffff ),
-			normalMap: gunMaps ? gunMaps.normalMap : null,
-			normalScale: isViewWeapon ? new THREE.Vector2( 0.22, 0.22 ) : new THREE.Vector2( 0, 0 ),
+			normalMap: gunMaps ? gunMaps.normalMap : aliasNormal,
+			normalScale: isViewWeapon ? new THREE.Vector2( 0.22, 0.22 ) : ( aliasNormal ? new THREE.Vector2( 0.24, 0.24 ) : new THREE.Vector2( 0, 0 ) ),
 			roughnessMap: gunMaps ? gunMaps.roughnessMap : null,
 			vertexColors: hasLighting,
-			metalness: isViewWeapon ? 0.68 : info.metallic,
-			roughness: isViewWeapon ? 0.85 : Math.max( 0.14, Math.min( 0.92, info.roughness ) )
+			metalness,
+			roughness
 		} );
 		material.userData.ulgMatKey = matKey;
 
@@ -639,6 +667,80 @@ function R_GetAliasMaterial( paliashdr, entity, hasLighting, playerSkinTexture )
 
 	paliashdr._materialCache.set( cacheKey, material );
 	return material;
+
+}
+
+let _aliasNormalCache = new WeakMap();
+function synthesizeAliasNormalMap( texture ) {
+
+	if ( ! texture || ! texture.image ) return null;
+	if ( _aliasNormalCache.has( texture ) ) return _aliasNormalCache.get( texture );
+	let result = null;
+	try {
+
+		const img = texture.image;
+		const w = Math.min( 256, img.width || 0 );
+		const h = Math.min( 256, img.height || 0 );
+		if ( w < 4 || h < 4 ) return null;
+		let rgba = null;
+		if ( img.data && img.data.length >= w * h * 4 ) {
+
+			rgba = img.data;
+
+		} else if ( typeof document !== 'undefined' ) {
+
+			const c = document.createElement( 'canvas' );
+			c.width = w; c.height = h;
+			const ctx = c.getContext( '2d' );
+			ctx.drawImage( img, 0, 0, w, h );
+			rgba = ctx.getImageData( 0, 0, w, h ).data;
+
+		}
+
+		if ( ! rgba ) return null;
+		const lum = new Float32Array( w * h );
+		for ( let i = 0; i < w * h; i ++ ) {
+
+			const o = i * 4;
+			lum[ i ] = ( rgba[ o ] * 0.299 + rgba[ o + 1 ] * 0.587 + rgba[ o + 2 ] * 0.114 ) / 255;
+
+		}
+
+		const nd = new Uint8Array( w * h * 4 );
+		const smp = ( x, y ) => lum[ ( ( y + h ) % h ) * w + ( ( x + w ) % w ) ];
+		for ( let y = 0; y < h; y ++ ) {
+
+			for ( let x = 0; x < w; x ++ ) {
+
+				const gx = ( smp( x + 1, y - 1 ) + 2 * smp( x + 1, y ) + smp( x + 1, y + 1 ) ) - ( smp( x - 1, y - 1 ) + 2 * smp( x - 1, y ) + smp( x - 1, y + 1 ) );
+				const gy = ( smp( x - 1, y + 1 ) + 2 * smp( x, y + 1 ) + smp( x + 1, y + 1 ) ) - ( smp( x - 1, y - 1 ) + 2 * smp( x, y - 1 ) + smp( x + 1, y - 1 ) );
+				const nx = - gx * 1.4, ny = gy * 1.4, nz = 1.0;
+				const inv = 1 / Math.hypot( nx, ny, nz );
+				const o = ( y * w + x ) * 4;
+				nd[ o ] = Math.round( ( nx * inv * 0.5 + 0.5 ) * 255 );
+				nd[ o + 1 ] = Math.round( ( ny * inv * 0.5 + 0.5 ) * 255 );
+				nd[ o + 2 ] = Math.round( ( nz * inv * 0.5 + 0.5 ) * 255 );
+				nd[ o + 3 ] = 255;
+
+			}
+
+		}
+
+		const nMap = new THREE.DataTexture( nd, w, h, THREE.RGBAFormat );
+		nMap.colorSpace = THREE.NoColorSpace;
+		nMap.wrapS = THREE.RepeatWrapping;
+		nMap.wrapT = THREE.RepeatWrapping;
+		nMap.needsUpdate = true;
+		result = nMap;
+
+	} catch {
+
+		result = null;
+
+	}
+
+	_aliasNormalCache.set( texture, result );
+	return result;
 
 }
 
