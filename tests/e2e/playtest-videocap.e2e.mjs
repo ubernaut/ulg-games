@@ -253,8 +253,23 @@ test('Videocap playtest: ULG-Rash nitro run, weave, punch/kick, garage, crash & 
   await page.waitForTimeout(1200);
   await page.evaluate(() => window.__ULG_ROADRASH__.selectTrack('sierra'));
   await page.waitForTimeout(800);
-  await page.keyboard.press('KeyV'); // IR visor
+  await page.keyboard.press('KeyV'); // real GLSL LWIR IR visor
+  await page.waitForTimeout(700);
+  await page.evaluate(() => {
+    window.__ULG_ROADRASH__.setVisor('vis');
+    window.__ULG_ROADRASH__.webxr.setStereoPreview(true);
+  });
+  await page.keyboard.down('KeyW');
+  await page.keyboard.down('KeyD');
+  await page.waitForTimeout(700);
+  await page.keyboard.up('KeyD');
+  await page.keyboard.down('KeyA');
   await page.waitForTimeout(600);
+  await page.keyboard.up('KeyA');
+  await page.keyboard.up('KeyW');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.__ULG_ROADRASH__.webxr.setStereoPreview(false));
+  await page.waitForTimeout(300);
 
   const info = await page.evaluate(() => ({
     uncapturedErrors: window.__ULG_ROADRASH__.uncapturedErrors,

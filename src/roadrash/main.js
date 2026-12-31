@@ -7,6 +7,7 @@
 //   - Live WebGPU MLS-MPM steel sparks / glass / wood debris + FVM nitro flames & crash fireballs
 
 import { mountTouchControls } from '../shared/touchControls.js';
+import { createUlgWebXrManager } from '../shared/ulgWebXr.js';
 import { ROAD_HALF_WIDTH_M, ROAD_TRACK_ORDER, buildRoadTrack, sampleTrackAt } from './roadTrack.js';
 import {
   RASH_UPGRADES,
@@ -17,13 +18,13 @@ import { createRoadRashOverlay } from './roadOverlay.js';
 import { createRoadRashAudio } from './roadAudio.js';
 
 const VISOR_ORDER = ['vis', 'ir', 'uv', 'xray', 'radio'];
-const VISOR_CSS = {
-  vis: 'none',
-  ir: 'grayscale(0.85) sepia(0.35) hue-rotate(185deg) saturate(2.1) contrast(1.28) brightness(0.72)',
-  uv: 'contrast(1.3) saturate(1.85) hue-rotate(175deg)',
-  xray: 'grayscale(1) contrast(1.6) invert(0.85)',
-  radio: 'sepia(0.8) hue-rotate(155deg) saturate(2.0)'
-};
+const escapeHtml = (str) => String(str ?? '').replace(/[&<>"']/g, (c) => ({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;'
+}[c]));
 
 async function main() {
   const container = document.getElementById('rash-root');
@@ -32,6 +33,8 @@ async function main() {
   const physEl = document.getElementById('rash-phys-readout');
   const trackSelect = document.getElementById('track-select');
   const visorBtn = document.getElementById('btn-visor');
+  const camBtn = document.getElementById('btn-cam');
+  const emScaleEl = document.getElementById('em-scale');
   const audioBtn = document.getElementById('btn-audio');
   const garageModal = document.getElementById('rash-garage');
   const garageBody = document.getElementById('garage-body');
@@ -64,6 +67,9 @@ async function main() {
     frames: 0,
     audioMuted: false,
     finishState: null,
+    cameraMode: 'chase',
+    webxr: null,
+    setCameraMode: null,
     triggerNitro: null,
     triggerAttack: null,
     triggerKick: null,
@@ -96,9 +102,18 @@ async function main() {
 
   let sim = null;
   let renderer3d = null;
+  let xrManager = null;
+  let preXrCameraMode = 'chase';
+  let hudRevealed = false;
   let autoNitroTimer = 0;
   let touchSteer = 0;
   let touchThrottle = 0;
+  const revealHud = () => {
+    if (hudRevealed) return;
+    hudRevealed = true;
+    document.body.classList.remove('rash-booting');
+  };
+  const fallbackRevealTimer = setTimeout(revealHud, 8000);
 
   const renderGarage = () => {
     if (!garageBody || !sim) return;
@@ -124,13 +139,23 @@ async function main() {
     }
   };
 
+  const setCameraMode = (mode) => {
+    const next = renderer3d ? renderer3d.setCameraMode(mode) : (mode === 'cockpit' ? 'cockpit' : 'chase');
+    state.cameraMode = next;
+    if (camBtn) camBtn.textContent = `Cam: ${next === 'cockpit' ? 'Cockpit' : 'Chase'}`;
+    return next;
+  };
+  state.setCameraMode = setCameraMode;
+
   const setVisor = (presetKey) => {
     const k = VISOR_ORDER.includes(presetKey) ? presetKey : 'vis';
     state.visorPreset = k;
     overlay?.setEmSensorPreset?.(k);
+    renderer3d?.setVisorMode?.(k);
     if (visorBtn) visorBtn.textContent = `Visor: ${k.toUpperCase()}`;
+    if (emScaleEl) emScaleEl.classList.toggle('hidden', k === 'vis');
     if (renderer3d?.renderer?.domElement) {
-      renderer3d.renderer.domElement.style.filter = VISOR_CSS[k] || 'none';
+      renderer3d.renderer.domElement.style.filter = 'none';
     }
     return k;
   };
@@ -139,19 +164,20 @@ async function main() {
 
   const showFinishModal = (snap) => {
     if (!finishModal || state.finishState) return;
-    const isBusted = Boolean(snap.busted && !snap.finished);
-    state.finishState = isBusted ? 'busted' : 'finished';
+    const isWrecked = Boolean(snap.wrecked && !snap.finished);
+    const isBusted = Boolean(snap.busted && !snap.finished && !isWrecked);
+    state.finishState = isWrecked ? 'wrecked' : (isBusted ? 'busted' : 'finished');
     if (finishTitle) {
-      finishTitle.textContent = isBusted ? 'BUSTED!' : `FINISH #${snap.finishPosition || snap.position}!`;
+      finishTitle.textContent = isWrecked ? 'BIKE TOTALED!' : (isBusted ? 'BUSTED!' : `FINISH #${snap.finishPosition || snap.position}!`);
     }
     if (finishCash) finishCash.textContent = `$${snap.cash}`;
     if (finishStats) {
       const timeS = (snap.finishTimeS || snap.simTimeS || 0).toFixed(1);
-      const moneyRow = isBusted ? '−$100 FINE' : `+$${snap.lastPrizeCash || 0}`;
+      const moneyRow = isWrecked ? '−$120 TOW' : (isBusted ? '−$100 FINE' : `+$${snap.lastPrizeCash || 0}`);
       finishStats.innerHTML =
         `<div class="finish-stat"><span>Rank</span>#${snap.finishPosition || snap.position} / ${snap.totalRacers}</div>` +
         `<div class="finish-stat"><span>Time</span>${timeS} s</div>` +
-        `<div class="finish-stat"><span>${isBusted ? 'Penalty' : 'Prize'}</span>${moneyRow}</div>` +
+        `<div class="finish-stat"><span>${isWrecked || isBusted ? 'Penalty' : 'Prize'}</span>${moneyRow}</div>` +
         `<div class="finish-stat"><span>Hits / Stolen</span>${snap.combatHits} / ${snap.stolenWeapons || 0}</div>`;
     }
     finishModal.classList.remove('hidden');
@@ -170,8 +196,7 @@ async function main() {
     const prevCash = sim?.player?.cash ?? 250;
     const prevUpgrades = sim?.player?.ownedUpgrades ? new Set(sim.player.ownedUpgrades) : null;
     const prevWeapon = sim?.player?.weapon ?? 'fist';
-    renderer3d?.dispose();
-    if (container) container.querySelectorAll('canvas:not(#ulg-rash-overlay)').forEach((c) => c.remove());
+    autoNitroTimer = 0;
 
     state.trackId = trackId;
     state.finishState = null;
@@ -203,16 +228,50 @@ async function main() {
     if (prevUpgrades) {
       prevUpgrades.forEach((id) => sim.player.ownedUpgrades.add(id));
       sim.player.weapon = prevWeapon;
+      sim.applyUpgrades();
     }
 
-    renderer3d = createRoadRashRenderer(sim, { container });
-    if (state.visorPreset !== 'vis') setVisor(state.visorPreset);
+    if (!renderer3d) {
+      renderer3d = createRoadRashRenderer(sim, { container });
+    } else {
+      renderer3d.setSimulation(sim);
+    }
+    setVisor(state.visorPreset);
     overlay?.reset();
     showBanner(track.name.toUpperCase(), 1.8);
     renderGarage();
   }
 
   bootTrack('pacific');
+
+  xrManager = createUlgWebXrManager({
+    mode: 'three-webgl',
+    renderer: renderer3d.renderer,
+    onSessionChange({ mode, stereoActive }) {
+      document.body.classList.toggle('rash-stereo', mode === 'stereo-preview');
+      if (stereoActive) {
+        preXrCameraMode = state.cameraMode;
+        setCameraMode('cockpit');
+      } else {
+        setCameraMode(preXrCameraMode);
+      }
+    }
+  });
+  await xrManager.probeSupport();
+  const xrSlot = document.getElementById('xr-btn-slot');
+  if (xrSlot) xrManager.mountVrButton(xrSlot, { className: 'hud-btn' });
+  state.webxr = {
+    getMode: () => xrManager.getMode(),
+    isStereoActive: () => xrManager.isStereoActive(),
+    setStereoPreview: (v) => xrManager.setStereoPreview(v),
+    toggleVr: () => xrManager.toggleVr(),
+    injectVirtualInput: (p) => xrManager.injectVirtualInput(p),
+    getSupport: () => xrManager.getSupport()
+  };
+  if (xrManager.isStereoActive()) {
+    document.body.classList.toggle('rash-stereo', xrManager.getMode() === 'stereo-preview');
+    setCameraMode('cockpit');
+  }
 
   const nextTrack = () => {
     const idx = Math.max(0, ROAD_TRACK_ORDER.indexOf(state.trackId));
@@ -228,11 +287,14 @@ async function main() {
   window.addEventListener('touchstart', unlockAudioOnce, { once: true });
 
   const keys = new Set();
+  const isFormEl = (el) => el && ['SELECT', 'INPUT', 'TEXTAREA', 'BUTTON'].includes(el.tagName);
   window.addEventListener('keydown', (e) => {
+    if (isFormEl(e.target) || isFormEl(document.activeElement)) return;
     keys.add(e.code);
     if (e.code === 'Space') { e.preventDefault(); sim?.triggerAttack(); }
     if (e.code === 'KeyK') sim?.triggerKick();
     if (e.code === 'KeyV') cycleVisor();
+    if (e.code === 'KeyC') setCameraMode(state.cameraMode === 'cockpit' ? 'chase' : 'cockpit');
     if (e.code === 'KeyM') toggleAudio();
     if (e.code === 'KeyG') { garageModal?.classList.toggle('hidden'); renderGarage(); }
   });
@@ -256,6 +318,7 @@ async function main() {
   document.getElementById('btn-garage-close')?.addEventListener('click', () => garageModal?.classList.add('hidden'));
   document.getElementById('btn-nitro')?.addEventListener('click', () => { autoNitroTimer = 1.6; });
   document.getElementById('btn-visor')?.addEventListener('click', cycleVisor);
+  camBtn?.addEventListener('click', () => setCameraMode(state.cameraMode === 'cockpit' ? 'chase' : 'cockpit'));
   audioBtn?.addEventListener('click', toggleAudio);
   document.getElementById('btn-reset')?.addEventListener('click', () => bootTrack(state.trackId));
   document.getElementById('btn-next-track')?.addEventListener('click', nextTrack);
@@ -292,6 +355,7 @@ async function main() {
 
   let lastT = performance.now() / 1000;
   let fpsAccum = 0, fpsCount = 0, lastHud = 0;
+  let prevXrFire = false, prevXrAlt = false, prevXrBtnA = false, prevXrBtnB = false;
 
   const setBar = (id, pct) => {
     const el = document.getElementById(id);
@@ -309,17 +373,28 @@ async function main() {
     }
     if (autoNitroTimer > 0) autoNitroTimer = Math.max(0, autoNitroTimer - dt);
 
-    const throttle = (keys.has('KeyW') || keys.has('ArrowUp') || autoNitroTimer > 0) ? 1 : touchThrottle;
-    const brake = (keys.has('KeyS') || keys.has('ArrowDown')) ? 1 : 0;
-    let steer = touchSteer;
+    const xrIn = xrManager.pollInput(dt);
+    if (xrIn.fire && !prevXrFire) sim?.triggerAttack();
+    if (xrIn.altFire && !prevXrAlt) sim?.triggerKick();
+    if (xrIn.buttonA && !prevXrBtnA) setCameraMode(state.cameraMode === 'cockpit' ? 'chase' : 'cockpit');
+    if (xrIn.buttonB && !prevXrBtnB) cycleVisor();
+    prevXrFire = Boolean(xrIn.fire);
+    prevXrAlt = Boolean(xrIn.altFire);
+    prevXrBtnA = Boolean(xrIn.buttonA);
+    prevXrBtnB = Boolean(xrIn.buttonB);
+
+    const throttle = (keys.has('KeyW') || keys.has('ArrowUp') || autoNitroTimer > 0 || xrIn.moveY > 0.1) ? 1 : touchThrottle;
+    const brake = (keys.has('KeyS') || keys.has('ArrowDown') || xrIn.moveY < -0.1) ? 1 : 0;
+    let steer = touchSteer + (xrIn.moveX || 0);
     if (keys.has('KeyA') || keys.has('ArrowLeft')) steer -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) steer += 1;
     steer = Math.max(-1, Math.min(1, steer));
-    const nitro = keys.has('ShiftLeft') || keys.has('ShiftRight') || autoNitroTimer > 0;
+    const nitro = keys.has('ShiftLeft') || keys.has('ShiftRight') || autoNitroTimer > 0 || Boolean(xrIn.gripRight || xrIn.jump);
 
     sim.step(dt, { throttle, brake, steer, nitro });
-    const camPose = renderer3d.render(dt);
+    const camPose = renderer3d.render(dt, { xrMode: xrManager.getMode(), ipdM: xrManager.ipdM });
     overlay?.updateAndRender({ dtS: dt, ...camPose });
+    revealHud();
 
     const curGear = Math.max(1, Math.min(6, Math.floor(sim.player.speedMs / 13) + 1));
     if (curGear !== lastGear) {
@@ -335,7 +410,7 @@ async function main() {
       copDistM: Math.abs(sim.cop.s - sim.player.s),
       dtS: dt
     });
-    if ((sim.player.busted || sim.player.finished) && !state.finishState) {
+    if ((sim.player.busted || sim.player.wrecked || sim.player.finished) && !state.finishState) {
       showFinishModal(sim.getHudSnapshot());
     }
 
@@ -386,20 +461,24 @@ async function main() {
       radarCtx.moveTo(px, py - 5); radarCtx.lineTo(px - 4, py + 4); radarCtx.lineTo(px + 4, py + 4); radarCtx.closePath();
       radarCtx.fill();
     }
-    // Rival & Cop proximity nameplates
+    // Rival & Cop proximity nameplates (hidden in SBS stereo to keep viewports clear)
     if (labelsEl && state.frames % 2 === 0 && renderer3d?.projectToScreen) {
-      let html = '';
-      const entities = [...sim.rivals, { ...sim.cop, isCop: true, weapon: 'fist' }];
-      for (const ent of entities) {
-        const ds = ent.s - sim.player.s;
-        if (ds < 3 || ds > 32) continue;
-        const tr = sampleTrackAt(sim.track, ent.s, ent.lateral);
-        const pt = renderer3d.projectToScreen([tr.x, tr.y + 2.05, tr.z]);
-        if (!pt || pt.x < 90 || pt.x > window.innerWidth - 265 || pt.y < 30 || pt.y > window.innerHeight - 130) continue;
-        const wTag = ent.weapon && ent.weapon !== 'fist' ? ` [${ent.weapon.toUpperCase()}]` : '';
-        html += `<div class="rash-tag${ent.isCop ? ' cop' : ''}" style="left:${pt.x.toFixed(1)}px;top:${pt.y.toFixed(1)}px">${ent.name}${wTag}</div>`;
+      if (xrManager.getMode() === 'stereo-preview') {
+        labelsEl.innerHTML = '';
+      } else {
+        let html = '';
+        const entities = [...sim.rivals, { ...sim.cop, isCop: true, weapon: 'fist' }];
+        for (const ent of entities) {
+          const ds = ent.s - sim.player.s;
+          if (ds < 3 || ds > 32) continue;
+          const tr = sampleTrackAt(sim.track, ent.s, ent.lateral);
+          const pt = renderer3d.projectToScreen([tr.x, tr.y + 2.05, tr.z]);
+          if (!pt || pt.x < 90 || pt.x > window.innerWidth - 265 || pt.y < 30 || pt.y > window.innerHeight - 130) continue;
+          const wTag = ent.weapon && ent.weapon !== 'fist' ? ` [${ent.weapon.toUpperCase()}]` : '';
+          html += `<div class="rash-tag${ent.isCop ? ' cop' : ''}" style="left:${pt.x.toFixed(1)}px;top:${pt.y.toFixed(1)}px">${escapeHtml(ent.name)}${escapeHtml(wTag)}</div>`;
+        }
+        labelsEl.innerHTML = html;
       }
-      labelsEl.innerHTML = html;
     }
 
     state.frames += 1;
@@ -454,10 +533,16 @@ async function main() {
           `FPS: ${state.fps} · GPU: ${state.webgpuReady ? 'LIVE' : 'OFF'}`;
       }
     }
-
-    requestAnimationFrame(loop);
   };
-  requestAnimationFrame(loop);
+  renderer3d.renderer.setAnimationLoop(loop);
+  window.addEventListener('beforeunload', () => {
+    clearTimeout(fallbackRevealTimer);
+    renderer3d?.renderer?.setAnimationLoop?.(null);
+    xrManager?.dispose?.();
+    overlay?.dispose?.();
+    renderer3d?.dispose?.();
+    audio?.dispose?.();
+  });
 }
 
 main();

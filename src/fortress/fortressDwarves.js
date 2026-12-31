@@ -275,7 +275,10 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
           fortressPhysics.spawnRubble(tx, ty, tz, key, 293.15, 7, 1.2);
           fortressPhysics.syncCell(tx, ty, tz);
           const stressRes = world.evaluateCaveInStress({ collapse: true });
-          for (const f of stressRes.failed) fortressPhysics.spawnRubble(f.x, f.y, f.z, f.matKey, f.tempK, 10, -2.0);
+          for (const f of stressRes.failed) {
+            fortressPhysics.spawnRubble(f.x, f.y, f.z, f.matKey, f.tempK, 10, -2.0);
+            fortressPhysics.syncCell(f.x, f.y, f.z);
+          }
           if (stressRes.failed.length > 0) {
             alertHazard(`${d.name} excavation triggered a roof collapse (${stressRes.failed.length} blocks)!`);
           }

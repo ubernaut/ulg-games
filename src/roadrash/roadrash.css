@@ -22,6 +22,100 @@ html, body {
   display: block;
 }
 
+body.rash-booting #ulg-hud,
+body.rash-booting #rash-dash,
+body.rash-booting .rash-radar-wrap,
+body.rash-booting #rash-hint,
+body.rash-booting #rash-labels {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#rash-sbs-divider {
+  display: none;
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-1px);
+  background: rgba(15, 23, 42, 0.85);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.3);
+  z-index: 20;
+  pointer-events: none;
+}
+body.rash-stereo #rash-sbs-divider { display: block; }
+body.rash-stereo #rash-hint,
+body.rash-stereo #rash-labels { display: none; }
+body.rash-stereo .rash-hud {
+  width: 210px;
+  top: 8px;
+  right: 8px;
+  opacity: 0.92;
+}
+body.rash-stereo .rash-radar-wrap {
+  left: 8px;
+  top: auto;
+  bottom: 10px;
+  transform: none;
+  padding: 4px;
+}
+body.rash-stereo #rash-radar {
+  width: 48px;
+  height: 120px;
+}
+body.rash-stereo .rash-dash {
+  grid-template-columns: 74px 132px 130px 76px;
+  gap: 5px;
+  padding: 5px 8px;
+  bottom: 6px;
+}
+body.rash-stereo .dash-speed-num span { font-size: 20px; }
+
+.em-scale {
+  position: fixed;
+  left: 14px;
+  top: 14px;
+  z-index: 24;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(9, 13, 22, 0.82);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  pointer-events: none;
+}
+.em-scale.hidden { display: none; }
+.em-scale-title {
+  font: 800 8.5px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.08em;
+  color: #fde68a;
+  margin-bottom: 5px;
+}
+.em-scale-row {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+.em-scale-bar {
+  width: 10px;
+  height: 82px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #fffacd 0%, #ff700f 36%, #941a85 68%, #1c2461 90%, #060924 100%);
+}
+.em-scale-ticks {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font: 700 8.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #e2e8f0;
+}
+
+.hud-xr-slot {
+  display: flex;
+}
+.hud-xr-slot button {
+  width: 100%;
+}
+
 .rash-banner {
   position: fixed;
   top: 20%;

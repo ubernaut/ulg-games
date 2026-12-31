@@ -17,8 +17,8 @@ import {
 } from '../shared/ulgPbrGpuRenderer.js';
 import { getRoadRashMaterialBank } from './roadPhysics.js';
 
-export const RASH_OCC_DIMS = [32, 16, 32];
-export const RASH_OCC_CELL_M = 1.0;
+export const RASH_OCC_DIMS = [32, 16, 40];
+export const RASH_OCC_CELL_M = 1.75;
 
 export async function createRoadRashOverlay({ container = document.body } = {}) {
   const gpu = await initUlgWebGpu({ label: 'ulg-rash-webgpu', optionalFeatures: ['shader-f16'] });
@@ -41,6 +41,7 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
   const ctx = overlayCanvas.getContext('webgpu');
   const configured = gpu.configureCanvas(ctx, { preferCopySrc: false });
   const format = configured?.format || navigator.gpu.getPreferredCanvasFormat();
+  // configureCompatibleWebGpuCanvas defaults to opaque; force premultiplied alpha so Three.js shows underneath
   ctx.configure({
     device: gpu.device,
     format,
@@ -50,8 +51,8 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
   const physics = createUlgGamePhysicsWorld(gpu.device, {
     label: 'ulg-rash-physics',
     materialBank,
-    domainMinM: [-20, -2, -28],
-    domainMaxM: [20, 14, 12],
+    domainMinM: [-28, -4, -44],
+    domainMaxM: [28, 18, 28],
     fluidGridDims: [14, 10, 14],
     mpmGridDims: [20, 12, 20],
     mpmCapacity: 1536,
@@ -92,7 +93,7 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
   function spawnEventBurst(ev) {
     if (!ev?.posWorld || gpu.lost) return;
     const local = toLocal(ev.posWorld);
-    if (local[0] < -16 || local[0] > 16 || local[2] < -24 || local[2] > 10) return;
+    if (local[0] < -26 || local[0] > 26 || local[2] < -42 || local[2] > 26) return;
 
     if (ev.kind === 'scrape_sparks' || ev.kind === 'landing_sparks') {
       const n = ev.kind === 'scrape_sparks' ? 14 : 18;
@@ -164,43 +165,85 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
   }
 
   let frameCounter = 0;
-  function updateAndRender({ dtS = 1 / 60, playerWorldPos, cameraEyeWorld, cameraTargetWorld, fovYDeg = 66 }) {
+  function updateAndRender({
+    dtS = 1 / 60,
+    playerWorldPos,
+    playerFwdWorld = [0, 0, -1],
+    cameraEyeWorld,
+    cameraTargetWorld,
+    cameraUpWorld = [0, 1, 0],
+    fovYDeg = 66,
+    stereoActive = false,
+    hideOverlay = false,
+    leftEye = null,
+    rightEye = null,
+    fwdWorld = null,
+    halfAspect = 1
+  }) {
     if (gpu.lost) return;
+    if (hideOverlay) {
+      overlayCanvas.style.display = 'none';
+      return;
+    }
+    overlayCanvas.style.display = 'block';
     frameCounter += 1;
 
-    // Slide physics frame smoothly with player bike (keeps particle box tight around action)
-    if (Math.hypot(playerWorldPos[0] - anchorWorld[0], playerWorldPos[2] - anchorWorld[2]) > 8 || Math.abs(playerWorldPos[1] - anchorWorld[1]) > 4) {
-      anchorWorld[0] = playerWorldPos[0];
+    // Slide physics frame far enough ahead along heading so rolling sparks/fireballs survive high-speed runs
+    if (Math.hypot(playerWorldPos[0] - anchorWorld[0], playerWorldPos[2] - anchorWorld[2]) > 26 || Math.abs(playerWorldPos[1] - anchorWorld[1]) > 6) {
+      anchorWorld[0] = playerWorldPos[0] + playerFwdWorld[0] * 12;
       anchorWorld[1] = playerWorldPos[1];
-      anchorWorld[2] = playerWorldPos[2];
+      anchorWorld[2] = playerWorldPos[2] + playerFwdWorld[2] * 12;
       physics.clearParticles({ preserveTelemetry: true });
       physics.uploadSolidOccupancy(occGrid);
     }
 
     physics.step(dtS, { readTelemetry: (frameCounter % 6) === 0 });
 
-    const eyeL = toLocal(cameraEyeWorld);
-    const tgtL = toLocal(cameraTargetWorld);
-    const aspect = overlayCanvas.width / Math.max(1, overlayCanvas.height);
-    const view = mat4LookAt(eyeL, tgtL, [0, 1, 0]);
-    const proj = mat4PerspectiveWebGpu((fovYDeg * Math.PI) / 180, aspect, 0.2, 260);
-    const viewProj = mat4Mul(proj, view);
-    const invViewProj = mat4Invert(viewProj);
-
     const tex = ctx.getCurrentTexture();
-    renderer.renderFrame({
-      colorView: tex.createView(),
-      width: overlayCanvas.width,
-      height: overlayCanvas.height,
-      viewProj,
-      invViewProj,
-      cameraPos: eyeL,
-      timeS: performance.now() / 1000,
-      volIntensity: 1.35,
-      occluderMeshes: [],
-      drawMpm: true,
-      drawVolumetric: true
-    });
+    const fovRad = (fovYDeg * Math.PI) / 180;
+    if (stereoActive && overlayCanvas.width >= 2 && leftEye && rightEye && fwdWorld) {
+      const lEyeL = toLocal(leftEye);
+      const rEyeL = toLocal(rightEye);
+      const lTgtL = [lEyeL[0] + fwdWorld[0] * 30, lEyeL[1] + fwdWorld[1] * 30, lEyeL[2] + fwdWorld[2] * 30];
+      const rTgtL = [rEyeL[0] + fwdWorld[0] * 30, rEyeL[1] + fwdWorld[1] * 30, rEyeL[2] + fwdWorld[2] * 30];
+      const projS = mat4PerspectiveWebGpu(fovRad, halfAspect, 0.15, 260);
+      const lVP = mat4Mul(projS, mat4LookAt(lEyeL, lTgtL, cameraUpWorld));
+      const rVP = mat4Mul(projS, mat4LookAt(rEyeL, rTgtL, cameraUpWorld));
+      renderer.renderStereoFrame({
+        colorView: tex.createView(),
+        width: overlayCanvas.width,
+        height: overlayCanvas.height,
+        left: { viewProj: lVP, invViewProj: mat4Invert(lVP), cameraPos: lEyeL },
+        right: { viewProj: rVP, invViewProj: mat4Invert(rVP), cameraPos: rEyeL },
+        timeS: performance.now() / 1000,
+        volIntensity: 1.35,
+        occluderMeshes: [],
+        drawMpm: true,
+        drawVolumetric: true
+      });
+    } else {
+      const eyeL = toLocal(cameraEyeWorld);
+      const tgtL = toLocal(cameraTargetWorld);
+      const aspect = overlayCanvas.width / Math.max(1, overlayCanvas.height);
+      const view = mat4LookAt(eyeL, tgtL, cameraUpWorld);
+      const proj = mat4PerspectiveWebGpu(fovRad, aspect, 0.15, 260);
+      const viewProj = mat4Mul(proj, view);
+      const invViewProj = mat4Invert(viewProj);
+
+      renderer.renderFrame({
+        colorView: tex.createView(),
+        width: overlayCanvas.width,
+        height: overlayCanvas.height,
+        viewProj,
+        invViewProj,
+        cameraPos: eyeL,
+        timeS: performance.now() / 1000,
+        volIntensity: 1.35,
+        occluderMeshes: [],
+        drawMpm: true,
+        drawVolumetric: true
+      });
+    }
   }
 
   function reset() {

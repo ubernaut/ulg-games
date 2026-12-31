@@ -45,7 +45,27 @@ test('ULG-Rash loads Pacific Coast Highway with live WebGPU sparks, nitro FVM pl
 
   await page.evaluate(() => window.__ULG_ROADRASH__.setVisor('ir'));
   await page.waitForTimeout(350);
+  const irFilter = await page.evaluate(() => {
+    const c = document.querySelector('#rash-root canvas:not(#ulg-rash-overlay)');
+    return c ? c.style.filter : '';
+  });
+  expect(irFilter === '' || irFilter === 'none').toBe(true);
   await page.screenshot({ path: 'test-results/roadrash-04-thermal-visor.png' });
+
+  await page.evaluate(() => {
+    window.__ULG_ROADRASH__.setVisor('vis');
+    window.__ULG_ROADRASH__.webxr.setStereoPreview(true);
+  });
+  await page.waitForTimeout(450);
+  const xrState = await page.evaluate(() => ({
+    mode: window.__ULG_ROADRASH__.webxr.getMode(),
+    cam: window.__ULG_ROADRASH__.cameraMode
+  }));
+  expect(xrState.mode).toBe('stereo-preview');
+  expect(xrState.cam).toBe('cockpit');
+  await page.screenshot({ path: 'test-results/roadrash-05-sbs-stereo.png' });
+  await page.evaluate(() => window.__ULG_ROADRASH__.webxr.setStereoPreview(false));
+  await page.waitForTimeout(200);
 
   const mutedOn = await page.evaluate(() => window.__ULG_ROADRASH__.toggleAudio());
   const mutedOff = await page.evaluate(() => window.__ULG_ROADRASH__.toggleAudio());

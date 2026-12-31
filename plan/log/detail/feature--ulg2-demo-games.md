@@ -183,3 +183,30 @@ Build three demo games using the `ulg2` branch of ULG:
   - `voxelcraft-loop.webm` (13.5s): Clean boot, Forge crucible `1260 K` & balanced equations (`00:03`), collapse debris (`00:05–00:06`), LWIR Ironbow visor (`00:07`), clean SBS stereo (`00:08–00:09`). **Shortfall caught (Loop 8):** held 3D pickaxe is not visible in either flat (`00:01–00:06`) or SBS (`00:08–00:09`) views; click-to-lock banner overlaps stereo bottom.
   - `quake-loop.webm` (13.8s): Clean loading (`00:00–00:01`), props + forked Thunderbolt (`00:06`), crisp LWIR IR (`00:07`), clean SBS stereo (`00:08–00:09`). Minor: hide click-to-play hint during stereo and add subtle center eye divider (Loop 9).
   - `roadrash-loop.webm` (11.0s): Confirmed ready for Loop 6 — stale `POS 8 / 12` / `μ=0.92` boot flash (`00:00–00:01`), dead-last `12/12` start, clean Sierra MPM reset (`00:07`), pale blue-grey CSS-filtered IR visor (`00:08–00:10`), no WebXR stereo mode yet.
+
+### Loop 5 Adversarial Audit Summary (`e0680e0`, read-only research subagent)
+
+- Fixed in Loop 6 (P0/P1 + quick P2s):
+  - P0/P1: `fortressWorld.js:407` bogus `isAquiferIntake` `(34,12,20)` -> real `(12,10,18)`; `fortressDwarves.js:278` cave-in `syncCell(f.x,f.y,f.z)`; `fortress/main.js` unescaped `renderRoster()` HTML + bubble left-panel clip & upward repulsion overlap; `fortress.html` half-width `#xr-btn-slot`; `quake/engine/webxr.js` stale `sessionend` clobber; `ulgPbrGpuRenderer.js` missing `sun_elev` on `fs_tr`/`fs_shard` + non-finite `viewport` check; `ulgWebXr.js` sync-throw `safeEndSession`, `setStereoPreview` epoch bump, unvalidated `ipdM`.
+- Queued in Loops 7–8:
+  - Craft (`voxelRenderer.js`): forensic audit proved pickaxe **was** drawn at `oz=0.44` (`dot=1.000` winding valid) but pushed into world depth/shadow pass with 82 px SBS disparity, low contrast against water/sand, and zenith/nadir collapse -> dedicated depth-cleared viewmodel pass in Loop 8, plus torch eviction & `craftMetallurgy.js` equation parity.
+  - Fortress: `HAUL` item reservation, unbounded `'stored'` `looseItems`, smelter/workshop input gates + `craftAtWorkshop` return check, `ensureGrowBuf` 4-byte align, `ipdM = 0` mono test, leading `"` strip in `peercomputeDwarfBrain.js`, `queue` resolve on `dispose()`.
+  - Quake: Slipgate Arena `resetArena()` remaining fields + SBS side-HUD collapse (Loop 7/9).
+
+## 2026-12-30 — Loop 6: Loop 5 P0/P1 Fixes & ULG-Rash WebXR Cockpit + Real GLSL Thermal IR
+
+### Changes
+
+- **Loop 5 P0/P1 Remediation (`fortressWorld.js`, `fortressDwarves.js`, `fortress/main.js`, `fortress.html`, `quake/engine/webxr.js`, `ulgPbrGpuRenderer.js`, `ulgWebXr.js`):** Real `(12,10,18)` aquifer intake, cave-in `syncCell`, shared `escapeHtml()` in `pushLog`/`renderRoster`/`.dwarf-tag`, safe-width `[312, vw-384]` culling + ascending multi-pass downward bubble stacking, full-width `Stereo VR` button, `activeXrSession` guard on Quake `sessionend`, `sun_elev` night suppression on `fs_tr`/`fs_shard`, finite `viewport` check, `try/catch` `safeEndSession`, `setStereoPreview()` epoch bump, and `safeIpdM`.
+- **ULG-Rash WebXR Cockpit, Thermal Shader & Gameplay Fixes (`roadrash.html`, `roadrash.css`, `roadPhysics.js`, `roadRenderer.js`, `roadOverlay.js`, `roadrash/main.js`):** Hid boot HUD via `body.rash-booting` until frame 1 (`-- / 12`, `Booting ULG2 GPU...`), replaced `VISOR_CSS` with real GLSL `lwirIronbow` / `uv` / `xray` / `radio` `ShaderMaterial` + `#em-scale` (matching ULG2 stops, hiding additive `beamCone` in EM modes), integrated `createUlgWebXrManager` + `#btn-vr` + `#btn-cam` (`Chase`/`Cockpit`) + `#rash-sbs-divider` + synchronized `renderStereoFrame()` overlay (`domain [-28,-4,-44]..[28,18,28]`, recenter `> 26 m` ahead `12 m`, `cameraUpWorld`), reused single `THREE.WebGLRenderer` via `setSimulation()` with full `disposeObjectTree()`, fixed curved-road roll via Rodrigues `camera.up` rotation, added twin cockpit gauges/mirrors + rider legs & kick animation, aligned puddles/props to hill `pitch` & computed track-safe ocean X, staggered P8/12 pack start, exported `applyUpgrades()` with real frame/exhaust/nitro effects, added `wrecked` state (no silent 0-HP auto-repair), locked combat/racing when `finished`/`wrecked`, stepped mid-air wipeout gravity, guarded safe traffic wraps (`>= 160 m`), and restored `alphaMode: 'premultiplied'` in `roadOverlay.js` after watching opaque black overlay in the first Loop 6 videocap.
+- **Tests:** Added Loop 6 Fortress aquifer test (`ulgFortressPhysicsAndBrain.test.mjs`), Road Rash Loop 6 suite (`roadrash.test.mjs`), real-shader & SBS cockpit E2E (`roadrash.e2e.mjs`), and Road Rash IR + cockpit SBS videocap segment (`playtest-videocap.e2e.mjs`).
+
+### Verification
+
+- `npm test`: **35/35 passed** (`671 ms`).
+- `npm run build`: **passed** (`vite v8.4.6`, `536 ms`).
+- `npm run test:e2e`: **10/10 passed** (`1.8m`, `0` errors) + re-ran `roadrash.e2e.mjs` after `alphaMode` fix (`6.8s`, `0` errors).
+- `npm run test:videocap`: **4/4 passed** (`58.2s`, `0` errors) + re-captured `roadrash-loop.webm` (`12.8s`). All 4 Loop 6 videos visually verified via `read_file`:
+  - `roadrash-loop.webm` (12.9s) + `roadrash-04-thermal-visor.png` + `roadrash-05-sbs-stereo.png`: First capture caught opaque black overlay (`configureCanvas` defaulted to `opaque`); restored `alphaMode: 'premultiplied'`. Final capture shows zero boot flash (`00:00`), staggered mid-pack start (`00:01`, `00:06`), real GLSL LWIR IR (`820 K` exhausts, `640 K` engine, `660 K` taillights, `560-720 K` car hoods/lights, `3134 K` sparks), and crisp handlebar-cockpit SBS stereo (`00:08-00:09`) with 2px center divider. Follow-ups queued for Loop 7: remove extra `1/2.2` gamma lift in `EM_THERMAL_FRAG`, raise cockpit camera / lower windscreen opacity, widen `#dash-pos` in `body.rash-stereo` (`12 / 12` wrap).
+  - `fortress-loop.webm` (20.4s): Full-width `Stereo VR` button, zero left-panel bubble clip, crisp stacked bubbles, clean SBS diorama (`00:14-00:15`).
+  - `voxelcraft-loop.webm` (13.3s) & `quake-loop.webm` (13.6s): Zero regressions.

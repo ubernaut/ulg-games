@@ -132,8 +132,10 @@ export function XR_Init( scene ) {
 	if ( ! xrListenersBound ) {
 
 		xrListenersBound = true;
+		let activeXrSession = null;
 		renderer.xr.addEventListener( 'sessionstart', function () {
 
+			activeXrSession = renderer.xr.getSession?.() || null;
 			xrSessionActive = true;
 
 			// Scale scene to meters so it matches XR coordinate space
@@ -143,6 +145,9 @@ export function XR_Init( scene ) {
 
 		renderer.xr.addEventListener( 'sessionend', function () {
 
+			const cur = renderer.xr.getSession?.() || null;
+			if ( cur && cur !== activeXrSession ) return;
+			activeXrSession = null;
 			xrSessionActive = false;
 
 			// Restore scene scale for non-XR rendering

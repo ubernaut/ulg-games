@@ -12,12 +12,12 @@ one task in that task's `Acceptance checks` section.
 - ICC executable verification gates (`architecture-verify`, `test-execution-oracle`, `completion-oracle --target ulg-games-suite`, `production-audit`, `guard-diff`, `gate-semantics-audit`, `find-stubbed-prod-paths`) and a read-only adversarial subagent audit run after each loop deploy.
 - External repositories (`/home/cos/projects/ulg`, `/home/cos/projects/peercompute`) and user-owned `plan/plan.md` remain unmodified.
 
-## Latest baseline run (2026-12-30, Loop 5)
+## Latest baseline run (2026-12-30, Loop 6)
 
-- `npm test`: **33/33 passed** (`688 ms`, includes `safeEndSession` post-`setSession` abort race test, Craft frozen-ice full-height & torch-prune checks, and Fortress lateral water conservation test).
-- `npm run build`: **passed** (`vite v8.4.6`, `462 ms`).
-- `npm run test:e2e`: **10/10 passed** (`1.8m`, `0` errors; includes Fortress tabletop diorama SBS stereo `fortress-05-sbs-stereo.png`).
-- `npm run test:videocap`: **4/4 passed** (`57.7s`, `0` errors; all 4 Loop 5 WebM videos watched via `read_file`).
+- `npm test`: **35/35 passed** (`671 ms`, includes Fortress `(12,10,18)` aquifer intake & non-duplication test and Road Rash staggered start / upgrade persistence / wrecked lock / air gravity / traffic wrap test).
+- `npm run build`: **passed** (`vite v8.4.6`, `536 ms`).
+- `npm run test:e2e`: **10/10 passed** (`1.8m`, `0` errors; includes Road Rash real GLSL IR check + cockpit SBS stereo `roadrash-05-sbs-stereo.png`).
+- `npm run test:videocap`: **4/4 passed** (`58.2s`, `0` errors; Road Rash `alphaMode: 'premultiplied'` catch fixed & re-recorded `12.8s`, all 4 Loop 6 videos visually verified via `read_file`).
 
 ## Special environments or fixtures
 

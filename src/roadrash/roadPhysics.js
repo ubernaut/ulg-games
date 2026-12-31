@@ -86,6 +86,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
     wipeoutTimer: 0,
     riderRunOffset: 0,
     busted: false,
+    wrecked: false,
     finished: false,
     finishTimeS: 0,
     finishPosition: 0,
@@ -98,14 +99,15 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
     hasPuddle: false
   };
 
-  // 11 named Road Rash rivals staggered ahead down the highway
+  // 11 named Road Rash rivals in staggered mid-pack formation (player starts P8 / 12)
+  const RIVAL_START_S = [22, 26, 30, 34, 44, 58, 76, 98, 124, 154, 188];
   const rivals = RIVAL_ROSTER.map((r, i) => ({
     id: `rival-${i}`,
     name: r.name,
     color: r.color,
     weapon: r.weapon,
     skill: r.skill,
-    s: 48 + i * 24,
+    s: RIVAL_START_S[i] ?? (48 + i * 24),
     lateral: (i % 2 === 0 ? 1 : -1) * (1.8 + (i % 3) * 1.1),
     targetLane: (i % 2 === 0 ? 1 : -1) * (1.8 + (i % 3) * 1.1),
     speedMs: 32 + r.skill * 18,
@@ -193,7 +195,8 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
     if (target === player) {
       wipeouts += 1;
       target.riderRunOffset = 8.0;
-      target.bikeHp = Math.max(0, target.bikeHp - 18);
+      const dmg = player.ownedUpgrades.has('frame') ? 13 : 18;
+      target.bikeHp = Math.max(0, target.bikeHp - dmg);
       target.stamina = Math.max(15, target.stamina * 0.65);
       const tr = sampleTrackAt(track, target.s, target.lateral);
       emit({ kind: 'wipeout', posWorld: [tr.x, tr.y + target.yAir + 0.5, tr.z], speedMs: target.speedMs, cause });
@@ -220,7 +223,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
   }
 
   function triggerAttack() {
-    if (player.wipeoutTimer > 0 || player.attackTimer > 0 || player.busted) return { hit: false };
+    if (player.wipeoutTimer > 0 || player.attackTimer > 0 || player.busted || player.finished || player.wrecked) return { hit: false };
     const w = RASH_WEAPONS[player.weapon] || RASH_WEAPONS.fist;
     const tgt = findMeleeTarget(w.reachLat, w.reachLong);
     player.attackSide = tgt ? (tgt.lateral >= player.lateral ? 1 : -1) : (player.attackSide * -1);
@@ -261,7 +264,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
   }
 
   function triggerKick() {
-    if (player.wipeoutTimer > 0 || player.kickTimer > 0 || player.busted) return { hit: false };
+    if (player.wipeoutTimer > 0 || player.kickTimer > 0 || player.busted || player.finished || player.wrecked) return { hit: false };
     const tgt = findMeleeTarget(2.5, 2.3);
     player.kickSide = tgt ? (tgt.lateral >= player.lateral ? 1 : -1) : 1;
     player.kickTimer = 0.32;
@@ -300,7 +303,18 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
     player.hasPuddle = tr.hasPuddle;
 
     // 1. Player longitudinal & lateral bike dynamics
-    if (player.wipeoutTimer > 0) {
+    if (player.finished || player.wrecked) {
+      player.nitroActive = false;
+      player.speedMs *= Math.max(0, 1 - 1.6 * dt);
+      player.s = Math.min(track.lengthM, player.s + player.speedMs * dt);
+      player.wheelAngle += (player.speedMs / 0.34) * dt;
+      player.rollRad *= 0.9;
+      if (player.yAir > 0 || player.vyAir > 0) {
+        player.vyAir -= 9.81 * 1.45 * dt;
+        player.yAir += player.vyAir * dt;
+        if (player.yAir <= 0) { player.yAir = 0; player.vyAir = 0; }
+      }
+    } else if (player.wipeoutTimer > 0) {
       player.wipeoutTimer = Math.max(0, player.wipeoutTimer - dt);
       player.speedMs *= Math.max(0, 1 - 1.9 * dt);
       player.s = Math.min(track.lengthM, player.s + player.speedMs * dt);
@@ -309,14 +323,27 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
       player.lateral += player.lateralVel * dt;
       player.lateralVel *= Math.max(0, 1 - 3.5 * dt);
       player.lateral = Math.max(-(ROAD_HALF_WIDTH_M + 2.1), Math.min(ROAD_HALF_WIDTH_M + 2.1, player.lateral));
+      if (player.yAir > 0 || player.vyAir > 0) {
+        player.vyAir -= 9.81 * 1.45 * dt;
+        player.yAir += player.vyAir * dt;
+        if (player.yAir <= 0) {
+          player.yAir = 0;
+          if (player.vyAir < -6.0) emit({ kind: 'landing_sparks', posWorld: [tr.x, tr.y + 0.1, tr.z] });
+          player.vyAir = 0;
+        }
+      }
       if (player.speedMs > 8 && Math.random() < 0.65) {
         emit({ kind: 'scrape_sparks', posWorld: [tr.x, tr.y + 0.15, tr.z], speedMs: player.speedMs });
       }
       if (player.wipeoutTimer <= 0) {
         player.rollRad = 0;
-        if (player.bikeHp <= 0) player.bikeHp = player.maxBikeHp * 0.5;
-        // Check if busted by nearby motor cop while down!
-        if (Math.abs(cop.s - player.s) < 28 && !player.busted) {
+        if (player.bikeHp <= 0 && !player.wrecked) {
+          player.wrecked = true;
+          player.speedMs = 0;
+          player.cash = Math.max(0, player.cash - 120);
+          emit({ kind: 'banner', text: 'BIKE TOTALED! -$120 TOW' });
+        } else if (Math.abs(cop.s - player.s) < 28 && !player.busted) {
+          // Check if busted by nearby motor cop while down!
           player.busted = true;
           emit({ kind: 'banner', text: 'BUSTED! -$100 FINE' });
           player.cash = Math.max(0, player.cash - 100);
@@ -331,10 +358,12 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
 
       const grip = Math.max(0.35, tr.frictionCoeff);
       const drag = 0.0046 * player.speedMs * player.speedMs + 0.9;
-      let accel = throttle * 23.0 * Math.min(1, grip + 0.12) - brake * 34.0 * grip - drag;
+      const exScale = player.ownedUpgrades.has('exhaust') ? 1.10 : 1.0;
+      const nScale = player.ownedUpgrades.has('nitro') ? 1.25 : 1.0;
+      let accel = throttle * 23.0 * exScale * Math.min(1, grip + 0.12) - brake * 34.0 * grip - drag;
       if (wantNitro) {
         player.nitro = Math.max(0, player.nitro - 28 * dt);
-        accel += nitroBoostAccel;
+        accel += nitroBoostAccel * nScale;
         if (Math.random() < 0.5) {
           emit({ kind: 'nitro_plume', posWorld: [tr.x - tr.fwdX * 1.1, tr.y + player.yAir + 0.5, tr.z - tr.fwdZ * 1.1], speedMs: player.speedMs });
         }
@@ -409,7 +438,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
     }
     for (let i = 0; i < track.props.length; i += 1) {
       const p = track.props[i];
-      if (p.broken) continue;
+      if (p.broken || player.finished || player.wrecked || player.yAir >= 1.35) continue;
       if (Math.abs(p.s - player.s) < 2.2 && Math.abs(p.lateral - player.lateral) < 1.15) {
         p.broken = true;
         if (p.kind === 'fence') {
@@ -509,7 +538,11 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
       car.s += car.speedMs * dt;
       if (car.s < 20) car.s = track.lengthM - 60;
       if (car.s > track.lengthM - 30) car.s = 90;
-      if (player.wipeoutTimer <= 0 && player.yAir < 1.3 && Math.abs(car.s - player.s) < 3.4 && Math.abs(car.lateral - player.lateral) < 1.75) {
+      if (Math.abs(car.s - player.s) < 160 && (car.s === track.lengthM - 60 || car.s === 90)) {
+        const shift = player.s > track.lengthM * 0.5 ? -180 : 180;
+        car.s = Math.max(40, Math.min(track.lengthM - 40, car.s + shift));
+      }
+      if (!player.finished && !player.wrecked && player.wipeoutTimer <= 0 && player.yAir < 1.3 && Math.abs(car.s - player.s) < 3.4 && Math.abs(car.lateral - player.lateral) < 1.75) {
         car.wreckTimer = 3.0;
         const ctr = sampleTrackAt(track, car.s, car.lateral);
         emit({ kind: 'car_crash', posWorld: [ctr.x, ctr.y + 1.0, ctr.z], speedMs: player.speedMs });
@@ -558,6 +591,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
       stolenWeapons,
       fenceBreaks,
       busted: player.busted,
+      wrecked: player.wrecked,
       finished: player.finished,
       finishPosition: player.finishPosition,
       finishTimeS: player.finishTimeS,
@@ -576,6 +610,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
     triggerAttack,
     triggerKick,
     triggerCrashDemo,
+    applyUpgrades,
     buyUpgrade,
     getPosition,
     getHudSnapshot

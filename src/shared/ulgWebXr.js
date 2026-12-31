@@ -83,13 +83,16 @@ export function createUlgWebXrManager({
   let buttonEl = null;
   let sessionEpoch = 0;
   let enteringPromise = null;
+  const safeIpdM = Number.isFinite(ipdM) && ipdM >= 0 ? ipdM : DEFAULT_IPD_M;
   let disposed = false;
   const endedSessions = new WeakSet();
 
   async function safeEndSession(s) {
     if (!s || typeof s.end !== 'function' || endedSessions.has(s)) return;
     endedSessions.add(s);
-    await s.end().catch(() => {});
+    try {
+      await s.end();
+    } catch {}
   }
 
   let support = {
@@ -128,6 +131,7 @@ export function createUlgWebXrManager({
 
   function setStereoPreview(active) {
     if (xrState === 'immersive-vr') return xrState;
+    sessionEpoch += 1;
     xrState = active ? 'stereo-preview' : 'flat';
     emitState();
     return xrState;
@@ -350,7 +354,7 @@ export function createUlgWebXrManager({
   void canvas;
 
   return {
-    ipdM,
+    ipdM: safeIpdM,
     probeSupport,
     enterImmersiveVr,
     setStereoPreview,
@@ -360,7 +364,7 @@ export function createUlgWebXrManager({
     pollInput,
     injectVirtualInput,
     mountVrButton,
-    computeStereoEyePoses: (eyePos, forward, up) => computeStereoEyePoses(eyePos, forward, up, ipdM),
+    computeStereoEyePoses: (eyePos, forward, up) => computeStereoEyePoses(eyePos, forward, up, safeIpdM),
     getMode: () => xrState,
     isStereoActive: () => xrState !== 'flat',
     getSupport: () => ({ ...support }),

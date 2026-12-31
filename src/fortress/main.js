@@ -46,12 +46,20 @@ async function main() {
   const btnFloodgate = document.getElementById('btn-floodgate');
   const btnVisor = document.getElementById('btn-visor');
 
+  const escapeHtml = (str) => String(str ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[c]));
+
   const chronicleLines = [];
   const pushLog = (msg) => {
     chronicleLines.push(msg);
     if (chronicleLines.length > 48) chronicleLines.shift();
     if (chronicleEl) {
-      chronicleEl.innerHTML = chronicleLines.map((l) => `<div class="chron-line">${String(l).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]))}</div>`).join('');
+      chronicleEl.innerHTML = chronicleLines.map((l) => `<div class="chron-line">${escapeHtml(l)}</div>`).join('');
       chronicleEl.scrollTop = chronicleEl.scrollHeight;
     }
   };
@@ -114,7 +122,10 @@ async function main() {
     const xrManager = createUlgWebXrManager({ mode: 'native-webgpu', device: gpu.device, canvas });
     await xrManager.probeSupport();
     const xrSlot = document.getElementById('xr-btn-slot');
-    if (xrSlot) xrManager.mountVrButton(xrSlot, { className: 'f-btn' });
+    if (xrSlot) {
+      const vrBtn = xrManager.mountVrButton(xrSlot, { className: 'f-btn' });
+      if (vrBtn?.style) vrBtn.style.width = '100%';
+    }
     state.webxr = {
       getMode: () => xrManager.getMode(),
       isStereoActive: () => xrManager.isStereoActive(),
@@ -327,19 +338,20 @@ async function main() {
       colony.dwarves.forEach((d, idx) => {
         const card = document.createElement('div');
         card.className = `dwarf-card${idx === state.selectedDwarf ? ' selected' : ''}`;
-        const goalBadge = d.activeGoalPlan?.activeMilestone?.milestone?.label
-          ? `<div class="dwarf-goal">Goal: ${d.activeGoalPlan.activeMilestone.milestone.label}</div>`
+        const goalLabel = d.activeGoalPlan?.activeMilestone?.milestone?.label;
+        const goalBadge = goalLabel
+          ? `<div class="dwarf-goal">Goal: ${escapeHtml(goalLabel)}</div>`
           : '';
         card.innerHTML =
-          `<div class="dwarf-top"><span>${d.name}</span><span>${d.role}</span></div>` +
-          `<div class="dwarf-act">${d.currentAction} · ${d.statusText}</div>` +
+          `<div class="dwarf-top"><span>${escapeHtml(d.name)}</span><span>${escapeHtml(d.role)}</span></div>` +
+          `<div class="dwarf-act">${escapeHtml(d.currentAction)} · ${escapeHtml(d.statusText)}</div>` +
           goalBadge +
           `<div class="dwarf-vitals">` +
             `<div class="dv-item">E<div class="dv-track"><div class="dv-fill e" style="width:${Math.round(d.energy)}%"></div></div></div>` +
             `<div class="dv-item">T<div class="dv-track"><div class="dv-fill t" style="width:${Math.round(d.thirst)}%"></div></div></div>` +
             `<div class="dv-item">M<div class="dv-track"><div class="dv-fill m" style="width:${Math.round(d.mood)}%"></div></div></div>` +
           `</div>` +
-          `<div class="dwarf-thought">${d.speech ? `"${d.speech}"` : d.thought}</div>`;
+          `<div class="dwarf-thought">${d.speech ? `"${escapeHtml(d.speech)}"` : escapeHtml(d.thought)}</div>`;
         card.addEventListener('click', () => {
           state.selectedDwarf = idx;
           selNameEl.textContent = d.name;
@@ -471,24 +483,29 @@ async function main() {
           for (const d of colony.dwarves) {
             if (d.pos[1] > state.activeZ + 1.2) continue;
             const pt = renderer.projectWorldToScreen([d.pos[0], d.pos[1] + 1.55, d.pos[2]], vw, vh);
-            if (!pt || pt.x < 240 || pt.x > vw - 310 || pt.y < 18 || pt.y > vh - 20) continue;
+            if (!pt || pt.x < 312 || pt.x > vw - 384 || pt.y < 28 || pt.y > vh - 36) continue;
             const first = d.name.split(' ')[0];
             const bubble = d.speech ? `: "${d.speech.slice(0, 34)}${d.speech.length > 34 ? '…' : ''}"` : '';
             items.push({ x: pt.x, y: pt.y, speaking: Boolean(d.speech), text: `${first}${bubble}` });
           }
-          // Vertical repulsion/stacking so huddled dwarves' speech bubbles never overlap
+          // Sort ascending and push overlapping bubbles downward cleanly inside safe viewport bounds
           items.sort((a, b) => a.y - b.y);
-          for (let i = 1; i < items.length; i += 1) {
-            for (let j = i - 1; j >= 0; j -= 1) {
-              if (Math.abs(items[i].x - items[j].x) < 155 && Math.abs(items[i].y - items[j].y) < 22) {
-                items[j].y = Math.max(22, items[i].y - 24);
+          for (let pass = 0; pass < 6; pass += 1) {
+            let shifted = false;
+            for (let i = 1; i < items.length; i += 1) {
+              for (let j = 0; j < i; j += 1) {
+                if (Math.abs(items[i].x - items[j].x) < 154 && items[i].y < items[j].y + 26 && items[i].y >= items[j].y - 6) {
+                  items[i].y = items[j].y + 26;
+                  shifted = true;
+                }
               }
             }
+            if (!shifted) break;
           }
           let html = '';
           for (const it of items) {
-            const esc = it.text.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
-            html += `<div class="dwarf-tag${it.speaking ? ' speaking' : ''}" style="left:${it.x.toFixed(1)}px;top:${Math.max(22, Math.min(vh - 24, it.y)).toFixed(1)}px">${esc}</div>`;
+            const clampedY = Math.min(vh - 36, Math.max(28, it.y));
+            html += `<div class="dwarf-tag${it.speaking ? ' speaking' : ''}" style="left:${it.x.toFixed(1)}px;top:${clampedY.toFixed(1)}px">${escapeHtml(it.text)}</div>`;
           }
           labelsEl.innerHTML = html;
         }

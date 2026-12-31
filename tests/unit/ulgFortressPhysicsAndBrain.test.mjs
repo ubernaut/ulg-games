@@ -162,3 +162,29 @@ test('Fortress Loop 5: lateral water spread conserves volume away from aquifer i
   assert.equal(before, 1);
   assert.ok(after <= before, `water duplicated laterally in pocket: before=${before}, after=${after}`);
 });
+
+test('Fortress Loop 6: floodgate sustains real aquifer intake (12,10,18) and never duplicates at (34,12,20)', () => {
+  const w = createFortressWorld({ seed: 9001 });
+  w.toggleFloodgate();
+  assert.equal(w.floodgateOpen, true);
+  // Clear an isolated flat pocket including bogus old coord (34,12,20)
+  for (let x = 32; x <= 36; x += 1) {
+    for (let z = 18; z <= 22; z += 1) {
+      w.setVoxel(x, 11, z, w.ids.granite, 293.15);
+      w.setVoxel(x, 12, z, 0, 293.15);
+    }
+  }
+  w.setVoxel(34, 12, 20, w.ids.water, 288.0);
+  const countBogusPocket = () => {
+    let n = 0;
+    for (let x = 32; x <= 36; x += 1) {
+      for (let z = 18; z <= 22; z += 1) {
+        if (w.getMat(x, 12, z) === w.ids.water) n += 1;
+      }
+    }
+    return n;
+  };
+  w.stepFortressFluids(null, { maxUpdates: 250 });
+  assert.equal(w.getMat(12, 10, 18), w.ids.water, 'real aquifer intake (12,10,18) must stay replenished when floodgate is open');
+  assert.equal(countBogusPocket(), 1, 'bogus (34,12,20) pocket must conserve volume and never fabricate water');
+});

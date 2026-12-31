@@ -547,7 +547,8 @@ fn fs_tr(inp: VOut) -> @location(0) vec4<f32> {
   let rough_tr = select(0.10, 0.05, is_liquid);
   let r_dir = reflect(-v, n);
   let ibl_refl = ulg_srgb_to_linear(textureSampleLevel(ibl_tex, ibl_samp, dir_to_latlong(r_dir), rough_tr * 4.0).rgb);
-  let sun_spec = ulg_pbr_direct(n, v, l, vec3<f32>(0.0), mat.pbr1.xyz, 0.0, rough_tr, vec3<f32>(3.2, 3.0, 2.7));
+  let sun_elev = smoothstep(-0.04, 0.14, l.y);
+  let sun_spec = ulg_pbr_direct(n, v, l, vec3<f32>(0.0), mat.pbr1.xyz, 0.0, rough_tr, vec3<f32>(3.2, 3.0, 2.7)) * sun_elev;
 
   let foam = select(0.0, (1.0 - smoothstep(0.0, 0.35, water_thick)) * 0.38, is_liquid);
   var col = mix(refracted, ibl_refl, clamp(f.r * 1.15 + 0.06, 0.06, 0.85)) + sun_spec + vec3<f32>(0.75, 0.82, 0.90) * foam;
@@ -652,7 +653,8 @@ fn fs_shard(inp: ShardOut) -> @location(0) vec4<f32> {
   let metallic = clamp(mat.pbr0.w, 0.0, 1.0);
   let albedo = mat.pbr0.xyz * mix(1.0, 0.50, dmg * 0.8);
 
-  var col = ulg_pbr_direct(n, v, l, albedo, mat.pbr1.xyz, metallic, rough, vec3<f32>(3.0, 2.85, 2.55));
+  let sun_elev = smoothstep(-0.04, 0.14, l.y);
+  var col = ulg_pbr_direct(n, v, l, albedo, mat.pbr1.xyz, metallic, rough, vec3<f32>(3.0, 2.85, 2.55)) * sun_elev;
   let r_dir = reflect(-v, n);
   let ndv = max(1e-4, dot(n, v));
   let ibl_spec = ulg_srgb_to_linear(textureSampleLevel(ibl_tex, ibl_samp, dir_to_latlong(r_dir), rough * 4.0).rgb);
@@ -1355,10 +1357,11 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     ensureRenderTargets(w, h);
     if (emSensorPreset !== null) setEmSensorPreset(emSensorPreset);
     const emVec = packEmSensorUniformVec4(curEmState);
-    const vx = viewport ? Math.min(w - 1, Math.max(0, Math.floor(viewport[0]))) : 0;
-    const vy = viewport ? Math.min(h - 1, Math.max(0, Math.floor(viewport[1]))) : 0;
-    const vw = viewport ? Math.max(1, Math.min(w - vx, Math.floor(viewport[2]))) : w;
-    const vh = viewport ? Math.max(1, Math.min(h - vy, Math.floor(viewport[3]))) : h;
+    const validVp = Array.isArray(viewport) && viewport.length === 4 && viewport.every(Number.isFinite);
+    const vx = validVp ? Math.min(w - 1, Math.max(0, Math.floor(viewport[0]))) : 0;
+    const vy = validVp ? Math.min(h - 1, Math.max(0, Math.floor(viewport[1]))) : 0;
+    const vw = validVp ? Math.max(1, Math.min(w - vx, Math.floor(viewport[2]))) : w;
+    const vh = validVp ? Math.max(1, Math.min(h - vy, Math.floor(viewport[3]))) : h;
     const dynOff = (uniformSlot & 1) * EYE_UNIFORM_STRIDE;
 
     // Directional sun orthographic shadow matrix snapped to world texels to eliminate shimmer

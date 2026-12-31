@@ -108,3 +108,54 @@ test('ULG-Rash simulates acceleration, nitro thrust, combat weapon steal, wipeou
   assert.ok(sim.player.cash > cashBefore);
   assert.ok(events.some((e) => e.kind === 'finish'));
 });
+
+test('ULG-Rash Loop 6: staggered pack start, upgrade persistence, wrecked lock, air gravity & traffic wrap', () => {
+  const tr = buildRoadTrack('pacific');
+  const sim = createRoadRashSimulation(tr);
+  assert.equal(sim.getPosition(), 8, 'Player should start mid-pack (P8/12)');
+
+  // Upgrade persistence via applyUpgrades()
+  sim.player.ownedUpgrades.add('frame');
+  sim.player.ownedUpgrades.add('exhaust');
+  sim.player.ownedUpgrades.add('nitro');
+  sim.applyUpgrades();
+  assert.equal(sim.player.maxBikeHp, 135);
+  assert.equal(sim.player.topSpeedMs, 82.5);
+  assert.equal(sim.player.maxNitro, 140);
+  sim.player.bikeHp = 135;
+  sim.triggerCrashDemo();
+  assert.equal(sim.player.bikeHp, 122, 'Reinforced frame reduces wipeout damage from 18 to 13');
+
+  // Mid-air wipeout falls back to road via gravity
+  sim.player.yAir = 4.0;
+  sim.player.vyAir = 1.0;
+  for (let i = 0; i < 40; i += 1) sim.step(0.05, {});
+  assert.equal(sim.player.yAir, 0, 'Airborne wipeout must descend to yAir=0');
+
+  // Totaled bike triggers wrecked state (no silent 50% auto-repair) and locks combat
+  sim.player.cash = 300;
+  sim.player.bikeHp = 10;
+  sim.player.wipeoutTimer = 0;
+  sim.triggerCrashDemo();
+  sim.player.wipeoutTimer = 0.02;
+  sim.step(0.05, {});
+  assert.equal(sim.player.wrecked, true);
+  assert.equal(sim.player.bikeHp, 0, 'Wrecked bike must not silently refill to 50%');
+  assert.equal(sim.player.cash, 180, 'Tow fee of $120 deducted once');
+  assert.equal(sim.triggerAttack().hit, false, 'Wrecked rider cannot punch');
+  assert.equal(sim.triggerKick().hit, false, 'Wrecked rider cannot kick');
+
+  // Finished race locks combat
+  const simFin = createRoadRashSimulation(tr);
+  simFin.player.finished = true;
+  assert.equal(simFin.triggerAttack().hit, false);
+  assert.equal(simFin.triggerKick().hit, false);
+
+  // Traffic wrap stays >= 120m away from player
+  const simWrap = createRoadRashSimulation(tr);
+  simWrap.player.s = 95;
+  simWrap.traffic[0].s = tr.lengthM - 25;
+  simWrap.traffic[0].speedMs = 20;
+  simWrap.step(0.05, {});
+  assert.ok(Math.abs(simWrap.traffic[0].s - simWrap.player.s) >= 120, `wrapped car spawned too close: ${simWrap.traffic[0].s}`);
+});

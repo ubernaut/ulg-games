@@ -6,9 +6,17 @@
   <title>ULG-Rash — Combat Motorcycle Physics &amp; WebGPU Multiphysics</title>
   <link rel="stylesheet" href="./src/roadrash/roadrash.css" />
 </head>
-<body>
+<body class="rash-booting">
   <div id="rash-root"></div>
+  <div id="rash-sbs-divider" aria-hidden="true"></div>
   <div id="rash-labels" class="rash-labels"></div>
+  <div id="em-scale" class="em-scale hidden">
+    <div class="em-scale-title">FLIR LWIR · 8–14 µm</div>
+    <div class="em-scale-row">
+      <div class="em-scale-bar"></div>
+      <div class="em-scale-ticks"><span>2200 K</span><span>900 K</span><span>290 K</span></div>
+    </div>
+  </div>
   <div class="rash-radar-wrap">
     <div class="radar-lbl">RADAR</div>
     <canvas id="rash-radar" width="64" height="210"></canvas>
@@ -27,7 +35,7 @@
     <div id="hud-body" class="hud-body">
       <div class="hud-section">
         <div class="hud-label">Highway &amp; Traction (Gate 1&ndash;2)</div>
-        <div id="rash-surface-readout" class="hud-mono">FeMgSiO4 asphalt · μ=0.92</div>
+        <div id="rash-surface-readout" class="hud-mono">Booting ULG2 GPU...</div>
       </div>
       <div class="hud-section">
         <div class="hud-label">ULG2 WebGPU Physics</div>
@@ -47,7 +55,11 @@
           <button id="btn-visor" class="hud-btn">Visor: VIS</button>
           <button id="btn-audio" class="hud-btn">Sound: ON</button>
         </div>
-        <button id="btn-reset" class="hud-btn">Restart Race</button>
+        <div class="hud-btn-row">
+          <button id="btn-cam" class="hud-btn">Cam: Chase</button>
+          <button id="btn-reset" class="hud-btn">Restart Race</button>
+        </div>
+        <div id="xr-btn-slot" class="hud-xr-slot"></div>
       </div>
     </div>
   </div>
@@ -56,8 +68,8 @@
   <div id="rash-dash" class="rash-dash">
     <div class="dash-cell dash-pos">
       <div class="dash-k">POS</div>
-      <div class="dash-v" id="dash-pos">8 / 12</div>
-      <div class="dash-sub" id="dash-dist">2.80 mi</div>
+      <div class="dash-v" id="dash-pos">-- / 12</div>
+      <div class="dash-sub" id="dash-dist">-- mi</div>
     </div>
     <div class="dash-cell dash-speed">
       <div class="dash-speed-num"><span id="dash-mph">0</span><small>MPH</small></div>
