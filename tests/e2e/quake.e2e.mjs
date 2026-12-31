@@ -30,6 +30,10 @@ test('ULG-Quake loads e1m1 with Gate 1-2 PBR materials, live WebGPU destruction,
   expect(initial.uncapturedErrors).toEqual([]);
   await page.screenshot({ path: 'test-results/quake-01-spawn.png' });
 
+  // Spawn destructible showcase props explicitly so spawn shot remains authentic uncluttered e1m1
+  await page.evaluate(() => window.__ULG_QUAKE__.spawnProps());
+  await page.waitForTimeout(120);
+
   // Trigger real Thunderbolt lightning arc + rocket blast detoning destructible corridor props
   await page.evaluate(() => window.__ULG_QUAKE__.triggerLightningArc());
   await page.waitForTimeout(200);

@@ -790,6 +790,24 @@ export function createQuakeDestructionManager({
     return new Float32Array(out);
   }
 
+  function findFloorZAt(x, y, approxFloorZ = 0) {
+    let bestZ = -Infinity;
+    const minBand = approxFloorZ - 48;
+    const maxBand = approxFloorZ + 10;
+    for (let i = 0; i < registeredSurfaces.length; i += 1) {
+      const s = registeredSurfaces[i];
+      if (s.carved || !s.destructible) continue;
+      const spanZ = s.maxQ[2] - s.minQ[2];
+      if (spanZ > 8) continue;
+      if (x < s.minQ[0] || x > s.maxQ[0] || y < s.minQ[1] || y > s.maxQ[1]) continue;
+      const z = s.maxQ[2];
+      if (z >= minBand && z <= maxBand && z > bestZ) {
+        bestZ = z;
+      }
+    }
+    return bestZ > -Infinity ? bestZ : approxFloorZ;
+  }
+
   function recordPropExplosion() {
     propExplosions += 1;
   }
@@ -832,6 +850,7 @@ export function createQuakeDestructionManager({
     applyImpact,
     inspectRay,
     findNearestSurface,
+    findFloorZAt,
     buildOccluderTrianglesUlg,
     buildActiveArcLinesUlg,
     recordPropExplosion,

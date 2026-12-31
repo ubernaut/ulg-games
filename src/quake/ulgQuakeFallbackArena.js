@@ -375,11 +375,22 @@ export function createFallbackSlipgateArena({
   });
 
   const originQ = [0, 0, 36];
+  let playerVz = 0;
+  let onGround = true;
   let yaw = 0;
   let pitch = -0.05;
-  let dragging = false;
+  let rightDragging = false;
   let lastX = 0, lastY = 0;
   const keys = new Set();
+
+  const lockHint = document.createElement('div');
+  lockHint.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:24;padding:5px 12px;border-radius:999px;background:rgba(11,15,24,0.82);border:1px solid rgba(251,146,60,0.45);color:#f1f5f9;font:600 11px/1.2 ui-sans-serif,system-ui,sans-serif;pointer-events:none;transition:opacity 0.15s ease;';
+  lockHint.textContent = 'Click to lock mouse · WASD Strafe · Space Jump · LMB Fire · RMB Alt-Blast · Wheel/1-3 Guns · Esc Unlock';
+  container.appendChild(lockHint);
+  const onPlChange = () => {
+    lockHint.style.opacity = document.pointerLockElement === renderer.domElement ? '0' : '1';
+  };
+  document.addEventListener('pointerlockchange', onPlChange);
 
   const getForward = () => [Math.cos(pitch) * Math.cos(yaw), Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch)];
   const getUp = () => [0, 0, 1];
@@ -459,19 +470,38 @@ export function createFallbackSlipgateArena({
 
   const onDown = (e) => {
     if (e.target !== renderer.domElement) return;
-    if (e.button === 2) { fireBlast(); return; }
-    if (e.button === 0) {
-      dragging = true; lastX = e.clientX; lastY = e.clientY;
-      fireActiveWeapon();
+    const locked = document.pointerLockElement === renderer.domElement;
+    if (!locked) {
+      if (e.button === 0) {
+        renderer.domElement.requestPointerLock?.();
+        return;
+      }
+      if (e.button === 2) {
+        rightDragging = true; lastX = e.clientX; lastY = e.clientY;
+        return;
+      }
     }
+    if (e.button === 2) { fireBlast(); return; }
+    if (e.button === 0) fireActiveWeapon();
   };
   const onMove = (e) => {
-    if (!dragging) return;
-    yaw -= (e.clientX - lastX) * 0.005;
-    pitch = Math.max(-1.2, Math.min(1.2, pitch - (e.clientY - lastY) * 0.005));
-    lastX = e.clientX; lastY = e.clientY;
+    if (document.pointerLockElement === renderer.domElement) {
+      yaw -= e.movementX * 0.0026;
+      pitch = Math.max(-1.25, Math.min(1.25, pitch - e.movementY * 0.0026));
+    } else if (rightDragging) {
+      yaw -= (e.clientX - lastX) * 0.005;
+      pitch = Math.max(-1.25, Math.min(1.25, pitch - (e.clientY - lastY) * 0.005));
+      lastX = e.clientX; lastY = e.clientY;
+    }
   };
-  const onUp = () => { dragging = false; };
+  const onUp = (e) => { if (e.button === 2) rightDragging = false; };
+  const onWheel = (e) => {
+    if (e.deltaY === 0) return;
+    e.preventDefault();
+    const order = [1, 2, 3];
+    const idx = order.indexOf(activeWeapon);
+    setWeapon(order[(idx + (e.deltaY > 0 ? 1 : 2)) % 3]);
+  };
   const onKeyDown = (e) => {
     keys.add(e.code);
     if (e.code === 'Digit1') setWeapon(1);
@@ -480,11 +510,17 @@ export function createFallbackSlipgateArena({
     if (e.code === 'KeyV') onVisorCycle?.();
     if (e.code === 'KeyE') fireBlast();
     if (e.code === 'KeyL') fireLightning();
+    if (e.code === 'Space' && onGround) {
+      e.preventDefault();
+      playerVz = 270;
+      onGround = false;
+    }
   };
   const onKeyUp = (e) => keys.delete(e.code);
 
   renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
   renderer.domElement.addEventListener('mousedown', onDown);
+  renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
   window.addEventListener('mousemove', onMove);
   window.addEventListener('mouseup', onUp);
   window.addEventListener('keydown', onKeyDown);
@@ -532,16 +568,24 @@ export function createFallbackSlipgateArena({
     }
 
     const fwd = getForward();
-    const rx = -Math.sin(yaw), ry = Math.cos(yaw);
-    const spd = 220 * dt;
+    const fLen = Math.hypot(fwd[0], fwd[1]) || 1;
+    const fx = fwd[0] / fLen, fy = fwd[1] / fLen;
+    // Right-hand strafe vector in Quake Z-up coords (fwd x up = (fy, -fx, 0))
+    const rx = fy, ry = -fx;
+    const spd = 250 * dt;
     let mx = touchMove.x;
     let my = touchMove.y;
     if (keys.has('KeyW') || keys.has('ArrowUp')) my += 1;
     if (keys.has('KeyS') || keys.has('ArrowDown')) my -= 1;
     if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
-    originQ[0] = Math.max(-200, Math.min(545, originQ[0] + (fwd[0] * my + rx * mx) * spd));
-    originQ[1] = Math.max(-230, Math.min(230, originQ[1] + (fwd[1] * my + ry * mx) * spd));
+    originQ[0] = Math.max(-200, Math.min(545, originQ[0] + (fx * my + rx * mx) * spd));
+    originQ[1] = Math.max(-230, Math.min(230, originQ[1] + (fy * my + ry * mx) * spd));
+    if (!onGround) {
+      playerVz -= 800 * dt;
+      originQ[2] += playerVz * dt;
+      if (originQ[2] <= 36) { originQ[2] = 36; playerVz = 0; onGround = true; }
+    }
 
     camera.position.set(originQ[0], originQ[1], originQ[2]);
     camera.lookAt(originQ[0] + fwd[0] * 100, originQ[1] + fwd[1] * 100, originQ[2] + fwd[2] * 100);
@@ -597,11 +641,13 @@ export function createFallbackSlipgateArena({
     dispose() {
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
+      document.removeEventListener('pointerlockchange', onPlChange);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       banner.remove();
+      lockHint.remove();
       crosshair.remove();
       rocketGeo.dispose();
       rocketMat.dispose();

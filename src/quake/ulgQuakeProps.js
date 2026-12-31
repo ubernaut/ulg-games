@@ -9,6 +9,132 @@
 import * as THREE from 'three';
 import { getQuakeMaterialBank } from './ulgQuakeMaterials.js';
 
+function buildPropCanvasPbr(size, drawFn, normalStrength = 2.0) {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  drawFn(ctx, size);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.needsUpdate = true;
+
+  const img = ctx.getImageData(0, 0, size, size).data;
+  const lum = new Float32Array(size * size);
+  for (let i = 0; i < size * size; i += 1) {
+    const o = i * 4;
+    lum[i] = (img[o] * 0.299 + img[o + 1] * 0.587 + img[o + 2] * 0.114) / 255;
+  }
+  const nd = new Uint8Array(size * size * 4);
+  const smp = (x, y) => lum[((y + size) % size) * size + ((x + size) % size)];
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const gx = (smp(x + 1, y - 1) + 2 * smp(x + 1, y) + smp(x + 1, y + 1)) - (smp(x - 1, y - 1) + 2 * smp(x - 1, y) + smp(x - 1, y + 1));
+      const gy = (smp(x - 1, y + 1) + 2 * smp(x, y + 1) + smp(x + 1, y + 1)) - (smp(x - 1, y - 1) + 2 * smp(x, y - 1) + smp(x + 1, y - 1));
+      let nx = -gx * normalStrength, ny = gy * normalStrength, nz = 1.0;
+      const inv = 1 / Math.hypot(nx, ny, nz);
+      const o = (y * size + x) * 4;
+      nd[o] = Math.round((nx * inv * 0.5 + 0.5) * 255);
+      nd[o + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255);
+      nd[o + 2] = Math.round((nz * inv * 0.5 + 0.5) * 255);
+      nd[o + 3] = 255;
+    }
+  }
+  const normalMap = new THREE.DataTexture(nd, size, size, THREE.RGBAFormat);
+  normalMap.colorSpace = THREE.NoColorSpace;
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.needsUpdate = true;
+  return { map, normalMap };
+}
+
+let _propTexCache = null;
+function getPropTextures() {
+  if (_propTexCache) return _propTexCache;
+  const fuel = buildPropCanvasPbr(128, (ctx, s) => {
+    ctx.fillStyle = '#9e1f16';
+    ctx.fillRect(0, 0, s, s);
+    // Rust grime streaks & rolled steel drum ribs
+    for (let i = 0; i < 60; i += 1) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(48,22,12,0.22)' : 'rgba(135,55,28,0.16)';
+      ctx.fillRect((i * 23) % s, (i * 19) % s, 6, 18);
+    }
+    for (const ry of [24, 96]) {
+      ctx.fillStyle = '#c83a2b';
+      ctx.fillRect(0, ry - 4, s, 4);
+      ctx.fillStyle = '#4f0f0a';
+      ctx.fillRect(0, ry, s, 4);
+    }
+    // Crisp black & amber hazard stripe band
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(0, 48, s, 26);
+    ctx.fillStyle = '#181412';
+    for (let x = -32; x < s + 32; x += 24) {
+      ctx.beginPath();
+      ctx.moveTo(x, 48); ctx.lineTo(x + 12, 48); ctx.lineTo(x - 2, 74); ctx.lineTo(x - 14, 74);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(255,245,220,0.85)';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText('C8H18 FUEL', 28, 118);
+  }, 2.4);
+
+  const sodium = buildPropCanvasPbr(128, (ctx, s) => {
+    ctx.fillStyle = '#b4bcc8';
+    ctx.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 2) {
+      ctx.fillStyle = y % 4 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(30,38,48,0.08)';
+      ctx.fillRect(0, y, s, 1);
+    }
+    // Bolted steel lid rings
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(0, 10, s, 10);
+    ctx.fillRect(0, 106, s, 10);
+    ctx.fillStyle = '#0ea5e9';
+    ctx.fillRect(0, 56, s, 12);
+    // Warning diamond stencil
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath(); ctx.moveTo(64, 28); ctx.lineTo(80, 44); ctx.lineTo(64, 60); ctx.lineTo(48, 44); ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 12px monospace';
+    ctx.fillText('Na', 56, 48);
+  }, 1.8);
+
+  const crate = buildPropCanvasPbr(128, (ctx, s) => {
+    ctx.fillStyle = '#8b643b';
+    ctx.fillRect(0, 0, s, s);
+    for (let p = 0; p < 4; p += 1) {
+      const y = p * 32;
+      ctx.fillStyle = p % 2 === 0 ? '#936b41' : '#805a33';
+      ctx.fillRect(0, y + 2, s, 28);
+      for (let g = 0; g < 8; g += 1) {
+        ctx.fillStyle = 'rgba(42,26,12,0.16)';
+        ctx.fillRect(0, y + 4 + g * 3, s, 1);
+      }
+      ctx.fillStyle = '#3b2410';
+      ctx.fillRect(0, y, s, 2);
+    }
+    // Dark diagonal brace + corner iron frame + rivets
+    ctx.strokeStyle = '#4d3219';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(5, 5, s - 10, s - 10);
+    ctx.beginPath(); ctx.moveTo(10, 10); ctx.lineTo(s - 10, s - 10); ctx.stroke();
+    ctx.fillStyle = '#1e1b18';
+    for (const [rx, ry] of [[8, 8], [s - 8, 8], [8, s - 8], [s - 8, s - 8]]) {
+      ctx.beginPath(); ctx.arc(rx, ry, 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(245,230,195,0.65)';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText('C10H14O5', 34, 68);
+  }, 2.6);
+
+  _propTexCache = { fuel, sodium, crate };
+  return _propTexCache;
+}
+
 export function createQuakePropsManager({ scene, destructionManager }) {
   const bank = getQuakeMaterialBank();
   const group = new THREE.Group();
@@ -23,72 +149,74 @@ export function createQuakePropsManager({ scene, destructionManager }) {
   function makePropMesh(kind, matKey) {
     const info = bank.getMaterialInfo(matKey);
     const col = new THREE.Color(info.albedoHex);
+    const pTex = getPropTextures();
     if (kind === 'fuel_drum') {
       const g = new THREE.Group();
       const bodyMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(0xb8281c),
-        metalness: 0.72,
-        roughness: 0.36
+        color: pTex?.fuel ? 0xffffff : 0xb8281c,
+        map: pTex?.fuel?.map || null,
+        normalMap: pTex?.fuel?.normalMap || null,
+        normalScale: new THREE.Vector2(0.8, 0.8),
+        metalness: 0.62,
+        roughness: 0.42
       });
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 30, 14), bodyMat);
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 30, 16), bodyMat);
       cyl.rotation.x = Math.PI * 0.5; // Quake Z is up!
       g.add(cyl);
 
-      const stripeMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(0xfbbf24),
-        emissive: new THREE.Color(0x6b2f04),
-        emissiveIntensity: 0.65,
-        metalness: 0.2,
-        roughness: 0.45
-      });
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(11.35, 11.35, 6.5, 14), stripeMat);
-      band.rotation.x = Math.PI * 0.5;
-      g.add(band);
+      const rimMat = new THREE.MeshStandardMaterial({ color: 0x3b2d26, metalness: 0.78, roughness: 0.45 });
+      for (const rz of [-14.2, -5.5, 5.5, 14.2]) {
+        const hoop = new THREE.Mesh(new THREE.TorusGeometry(11.15, 0.65, 6, 16), rimMat);
+        hoop.position.z = rz;
+        g.add(hoop);
+      }
       return g;
     }
     if (kind === 'sodium_can') {
       const g = new THREE.Group();
       const mat = new THREE.MeshStandardMaterial({
-        color: col,
-        metalness: 0.92,
-        roughness: 0.22,
-        emissive: new THREE.Color(0x2a1804),
-        emissiveIntensity: 0.5
+        color: pTex?.sodium ? 0xffffff : col,
+        map: pTex?.sodium?.map || null,
+        normalMap: pTex?.sodium?.normalMap || null,
+        normalScale: new THREE.Vector2(0.6, 0.6),
+        metalness: 0.84,
+        roughness: 0.28
       });
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 9.5, 24, 12), mat);
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 9.5, 24, 14), mat);
       body.rotation.x = Math.PI * 0.5;
       g.add(body);
       const cap = new THREE.Mesh(
-        new THREE.CylinderGeometry(10.2, 10.2, 4, 12),
-        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0c4a6e, emissiveIntensity: 0.7 })
+        new THREE.CylinderGeometry(10.3, 10.3, 3.6, 14),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.85, roughness: 0.25, metalness: 0.3 })
       );
       cap.rotation.x = Math.PI * 0.5;
       cap.position.z = 11;
       g.add(cap);
       return g;
     }
-    // Timber supply crate (`C10H14O5`) with dark iron corner framing
+    // Timber supply crate (`C10H14O5`) with procedural plank wood grain + iron corner framing
     const g = new THREE.Group();
     const crateMat = new THREE.MeshStandardMaterial({
-      color: col,
-      metalness: 0.04,
+      color: pTex?.crate ? 0xffffff : col,
+      map: pTex?.crate?.map || null,
+      normalMap: pTex?.crate?.normalMap || null,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      metalness: 0.06,
       roughness: 0.86
     });
     const box = new THREE.Mesh(new THREE.BoxGeometry(22, 22, 22), crateMat);
     g.add(box);
     const frameMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0x3f2e1f),
-      metalness: 0.15,
-      roughness: 0.78
+      color: new THREE.Color(0x2d241c),
+      metalness: 0.55,
+      roughness: 0.58
     });
-    const trim = new THREE.Mesh(new THREE.BoxGeometry(23.2, 23.2, 3.2), frameMat);
-    trim.position.z = 9.6;
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(23.1, 23.1, 2.8), frameMat);
+    trim.position.z = 9.8;
     g.add(trim);
     const trimB = trim.clone();
-    trimB.position.z = -9.6;
+    trimB.position.z = -9.8;
     g.add(trimB);
-    const strap = new THREE.Mesh(new THREE.BoxGeometry(23.4, 3.0, 23.4), frameMat);
-    g.add(strap);
     return g;
   }
 
@@ -132,18 +260,18 @@ export function createQuakePropsManager({ scene, destructionManager }) {
     const floorZ = originQ[2] - 48;
 
     const specs = [
-      { kind: 'fuel_drum', fwd: 195, right: -26 },
-      { kind: 'sodium_can', fwd: 205, right: 24 },
-      { kind: 'crate', fwd: 145, right: 36 },
-      { kind: 'fuel_drum', fwd: 245, right: 14 },
-      { kind: 'crate', fwd: 165, right: -36 }
+      { kind: 'fuel_drum', fwd: 195, right: -24 },
+      { kind: 'sodium_can', fwd: 205, right: 22 },
+      { kind: 'crate', fwd: 145, right: 28 },
+      { kind: 'fuel_drum', fwd: 245, right: 12 },
+      { kind: 'crate', fwd: 165, right: -28 }
     ];
     for (const s of specs) {
-      addProp(s.kind, [
-        originQ[0] + fx * s.fwd + rx * s.right,
-        originQ[1] + fy * s.fwd + ry * s.right,
-        floorZ + (s.kind === 'crate' ? 12 : 15)
-      ]);
+      const px = originQ[0] + fx * s.fwd + rx * s.right;
+      const py = originQ[1] + fy * s.fwd + ry * s.right;
+      const snapZ = destructionManager?.findFloorZAt?.(px, py, floorZ) ?? floorZ;
+      const halfH = s.kind === 'crate' ? 11 : (s.kind === 'sodium_can' ? 12 : 15);
+      addProp(s.kind, [px, py, snapZ + halfH]);
     }
     return props.length;
   }

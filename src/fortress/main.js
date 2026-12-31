@@ -182,6 +182,42 @@ async function main() {
       cam.pitch = Math.max(0.22, Math.min(1.42, cam.pitch + (e.clientY - lastY) * 0.006));
       lastX = e.clientX; lastY = e.clientY;
     });
+    canvas.style.touchAction = 'none';
+    let touchOrbit = null;
+    let pinchDist = null;
+    canvas.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) {
+        touchOrbit = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        pinchDist = null;
+      } else if (e.touches.length === 2) {
+        touchOrbit = null;
+        pinchDist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+      }
+    }, { passive: true });
+    canvas.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      if (e.touches.length === 1 && touchOrbit) {
+        const dx = e.touches[0].clientX - touchOrbit.x;
+        const dy = e.touches[0].clientY - touchOrbit.y;
+        touchOrbit = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        cam.yaw -= dx * 0.008;
+        cam.pitch = Math.max(0.22, Math.min(1.42, cam.pitch + dy * 0.008));
+      } else if (e.touches.length === 2) {
+        const d = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+        if (pinchDist != null) {
+          cam.dist = Math.max(10, Math.min(68, cam.dist - (d - pinchDist) * 0.08));
+        }
+        pinchDist = d;
+      }
+    }, { passive: false });
+    canvas.addEventListener('touchend', () => { touchOrbit = null; pinchDist = null; }, { passive: true });
+
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       cam.dist = Math.max(10, Math.min(68, cam.dist + e.deltaY * 0.035));
@@ -319,6 +355,11 @@ async function main() {
       if (e.key === ',' || e.key === '<') setActiveZ(state.activeZ - 1);
       if (e.key === '.' || e.key === '>') setActiveZ(state.activeZ + 1);
       if (e.code === 'KeyV') cycleVisor();
+      if (e.code === 'Space') {
+        e.preventDefault();
+        state.speed = state.speed ? 0 : 1;
+        pushLog(`[TIME] Simulation ${state.speed ? 'RESUMED' : 'PAUSED'}.`);
+      }
     });
     window.addEventListener('keyup', (e) => keys.delete(e.code));
 
@@ -346,10 +387,12 @@ async function main() {
       lastT = now;
 
       const panSpeed = 14 * dt;
-      if (keys.has('KeyW')) cam.target[2] -= panSpeed;
-      if (keys.has('KeyS')) cam.target[2] += panSpeed;
-      if (keys.has('KeyA')) cam.target[0] -= panSpeed;
-      if (keys.has('KeyD')) cam.target[0] += panSpeed;
+      const fwdX = -Math.sin(cam.yaw), fwdZ = -Math.cos(cam.yaw);
+      const rightX = Math.cos(cam.yaw), rightZ = -Math.sin(cam.yaw);
+      if (keys.has('KeyW') || keys.has('ArrowUp')) { cam.target[0] += fwdX * panSpeed; cam.target[2] += fwdZ * panSpeed; }
+      if (keys.has('KeyS') || keys.has('ArrowDown')) { cam.target[0] -= fwdX * panSpeed; cam.target[2] -= fwdZ * panSpeed; }
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) { cam.target[0] -= rightX * panSpeed; cam.target[2] -= rightZ * panSpeed; }
+      if (keys.has('KeyD') || keys.has('ArrowRight')) { cam.target[0] += rightX * panSpeed; cam.target[2] += rightZ * panSpeed; }
 
       const simDt = dt * state.speed;
       if (simDt > 0) {

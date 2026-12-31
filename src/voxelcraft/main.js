@@ -330,7 +330,7 @@ async function main() {
       if (e.code === 'KeyV') cycleVisor();
       if (e.code === 'KeyN') cycleSun();
       if (e.code === 'KeyQ') placeTorchAhead();
-      if (e.code === 'KeyC') toggleForge();
+      if (e.code === 'KeyC' || e.code === 'KeyE') toggleForge();
       if (e.code === 'KeyT') { state.toolMode = 'torch'; btnTool.textContent = 'Tool: Torch'; }
       if (e.code === 'KeyB') triggerBlastDemo();
       if (e.code.startsWith('Digit')) {
@@ -343,11 +343,30 @@ async function main() {
       }
     });
 
+    const lockHint = document.createElement('div');
+    lockHint.id = 'craft-lock-hint';
+    lockHint.style.cssText = 'position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:22;padding:6px 12px;border-radius:999px;background:rgba(10,15,24,0.78);border:1px solid rgba(74,222,128,0.4);color:#e2e8f0;font:600 11px/1.2 ui-sans-serif,system-ui,sans-serif;pointer-events:none;transition:opacity 0.15s ease;';
+    lockHint.textContent = 'Click to lock mouse · WASD · Space Jump · LMB Mine · RMB Place · Scroll Slot · Esc Unlock';
+    const isCoarseCraft = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches || navigator.maxTouchPoints > 1);
+    if (!isCoarseCraft) document.body.appendChild(lockHint);
+    const syncCraftHint = () => {
+      lockHint.style.opacity = document.pointerLockElement === canvas ? '0' : '1';
+    };
+    document.addEventListener('pointerlockchange', syncCraftHint);
+
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('wheel', (e) => {
+      if (e.deltaY === 0) return;
+      e.preventDefault();
+      const dir = e.deltaY > 0 ? 1 : -1;
+      state.selectedSlot = (state.selectedSlot + dir + HOTBAR_MATERIAL_KEYS.length) % HOTBAR_MATERIAL_KEYS.length;
+      renderHotbar();
+    }, { passive: false });
     canvas.addEventListener('mousedown', (e) => {
-      if (e.shiftKey) return;
-      if (document.pointerLockElement !== canvas && e.button === 0 && e.detail === 2) {
-        canvas.requestPointerLock?.();
+      if (document.pointerLockElement !== canvas) {
+        if (e.button === 0 && !isCoarseCraft) {
+          canvas.requestPointerLock?.();
+        }
         return;
       }
       if (e.button === 0) actPrimary();

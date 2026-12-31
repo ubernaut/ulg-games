@@ -13,7 +13,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { Sys_Init, Sys_Printf, Sys_Error } from './engine/sys.js';
 import { COM_InitArgv } from './engine/common.js';
 import { Host_Init, Host_Frame } from './engine/host.js';
-import { COM_FetchPak, COM_AddPack, COM_PreloadMaps, COM_SetLooseFileBasePath } from './engine/pak.js';
+import { COM_FetchPak, COM_AddPack, COM_LoadPackFile, COM_PreloadMaps, COM_SetLooseFileBasePath } from './engine/pak.js';
 import { Cbuf_AddText } from './engine/cmd.js';
 import { cls, cl } from './engine/client.js';
 import { sv } from './engine/server.js';
@@ -120,8 +120,10 @@ async function main() {
     const urlParams = new URLSearchParams(window.location.search);
     const forceFallback = urlParams.get('fallback') === '1';
 
-    // Try loading full shareware pak0.pak unless ?fallback=1 requests the Gothic Slipgate Arena directly
+    // Load local shareware pak0.pak, or auto-fetch upstream shareware pak0.pak (CORS * + CacheStorage)
+    // so GitHub Pages delivers the REAL Quake 1 Shareware engine without committing .pak files!
     let pak0 = null;
+    const REMOTE_PAK_URL = 'https://mrdoob.github.io/three-quake/pak0.pak';
     if (!forceFallback) {
       try {
         Sys_Init();
@@ -131,6 +133,36 @@ async function main() {
         pak0 = await COM_FetchPak('./quake-assets/pak0.pak', './quake-assets/pak0.pak', setProgress);
       } catch {
         pak0 = null;
+      }
+      if (!pak0) {
+        try {
+          if (loadingLabel) loadingLabel.textContent = 'Fetching Quake Shareware pak0.pak (cached locally)...';
+          let buf = null;
+          if (typeof caches !== 'undefined') {
+            const cache = await caches.open('ulg-quake-assets-v1');
+            const cached = await cache.match(REMOTE_PAK_URL);
+            if (cached) {
+              buf = await cached.arrayBuffer();
+              setProgress(1);
+            } else {
+              const resp = await fetch(REMOTE_PAK_URL);
+              if (resp.ok) {
+                const clone = resp.clone();
+                buf = await resp.arrayBuffer();
+                void cache.put(REMOTE_PAK_URL, clone).catch(() => {});
+                setProgress(1);
+              }
+            }
+          }
+          if (buf) {
+            pak0 = COM_LoadPackFile('pak0.pak', buf);
+          } else {
+            pak0 = await COM_FetchPak(REMOTE_PAK_URL, 'pak0.pak', setProgress);
+          }
+        } catch (err) {
+          console.warn('[ulg-quake] Remote shareware pak0.pak unavailable, falling back:', err?.message || err);
+          pak0 = null;
+        }
       }
     }
 
@@ -407,7 +439,7 @@ async function main() {
     });
 
     mountTouchControls({
-      mode: 'fps',
+      mode: 'orbit',
       actions: [
         { label: 'Blast', onPress: triggerTestBlast },
         { label: 'Zap', onPress: triggerLightningArc },
@@ -415,6 +447,18 @@ async function main() {
         { label: 'Visor', onPress: cycleVisor }
       ]
     });
+
+    const isCoarseDevice = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches || navigator.maxTouchPoints > 1);
+    if (!isCoarseDevice) {
+      const hint = document.createElement('div');
+      hint.id = 'quake-lock-hint';
+      hint.style.cssText = 'position:fixed;left:50%;bottom:21%;transform:translateX(-50%);z-index:24;padding:5px 12px;border-radius:999px;background:rgba(11,15,24,0.78);border:1px solid rgba(251,146,60,0.45);color:#f1f5f9;font:600 11px/1.2 ui-sans-serif,system-ui,sans-serif;pointer-events:none;transition:opacity 0.15s ease;';
+      hint.textContent = 'Click to play · WASD · Mouse · Space Jump · Wheel/1-8 Guns · V Visor · Esc Unlock';
+      document.body.appendChild(hint);
+      document.addEventListener('pointerlockchange', () => {
+        hint.style.opacity = document.pointerLockElement ? '0' : '1';
+      });
+    }
 
     window.Cbuf_AddText = Cbuf_AddText;
     window.cls = cls;
@@ -443,7 +487,6 @@ async function main() {
       if (inLevel && !centeredForMap && state.frames >= 4 && destruction.getStats().registeredSurfaces > 0) {
         centeredForMap = true;
         overlay?.recenterPhysicsWindow(r_origin);
-        spawnProps();
         state.ready = true;
       } else if (inLevel && centeredForMap && overlay) {
         const off = destruction.originOffsetQ;

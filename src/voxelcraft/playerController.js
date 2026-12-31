@@ -31,7 +31,8 @@ export function createPlayerController(canvas, world, {
   };
   const onKeyUp = (e) => keys.delete(e.code);
   const onMouseDown = (e) => {
-    if (e.button === 1 || (e.button === 0 && e.shiftKey)) {
+    if (document.pointerLockElement === canvas) return;
+    if (e.button === 0 || e.button === 1 || e.button === 2) {
       dragging = true;
       lastX = e.clientX;
       lastY = e.clientY;
@@ -102,7 +103,8 @@ export function createPlayerController(canvas, world, {
 
   function update(dtS) {
     const dt = Math.min(0.05, Math.max(0.001, dtS));
-    const speed = state.flyMode ? 13.0 : (state.inWater ? 4.4 : 6.8);
+    const sprinting = !state.flyMode && (keys.has('ShiftLeft') || keys.has('ShiftRight'));
+    const speed = state.flyMode ? 13.0 : (state.inWater ? 4.4 : (sprinting ? 9.6 : 6.8));
     const fx = -Math.sin(state.yaw);
     const fz = -Math.cos(state.yaw);
     const rx = Math.cos(state.yaw);

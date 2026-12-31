@@ -455,10 +455,11 @@ function handleMouseDown( event ) {
 
 	} else {
 
-		// Request pointer lock only when in-game (not menu/console or demos), and not on mobile
-		if ( key_dest === key_game && ! cls.demoplayback && ! Touch_IsMobile() ) {
+		// Request pointer lock cleanly on the first click without firing a stray shot
+		if ( key_dest === key_game && ! cls.demoplayback && ! Touch_IsMobile() && ! pointerLocked ) {
 
 			requestPointerLock();
+			return;
 
 		}
 
@@ -518,9 +519,9 @@ function handlePointerLockChange() {
 		mouseactive = false;
 
 		// Show the menu when pointer lock is lost while in-game,
-		// but only if we actually had pointer lock before (not on failed requests)
-		// Skip this on mobile - touch controls handle menu via pause button
-		if ( ! isMobile && wasLocked && key_dest === key_game ) {
+		// but skip when user clicked/hovered the ULG overlay HUD or is on mobile
+		const overUlgHud = typeof document !== 'undefined' && Boolean( document.querySelector( '#ulg-hud:hover' ) || document.activeElement?.closest?.( '#ulg-hud' ) );
+		if ( ! isMobile && wasLocked && key_dest === key_game && ! overUlgHud ) {
 
 			Key_Event( K_ESCAPE, true );
 			Key_Event( K_ESCAPE, false );
