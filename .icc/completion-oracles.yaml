@@ -1,0 +1,39 @@
+oracles:
+  - name: ulg-games-suite
+    description: Four ULG2 WebGPU demo games (Quake, VoxelCraft, Fortress, Road Rash) with WebXR, videocap playtests, and GH Pages deploy
+    subject_model: Local build and headless Vulkan WebGPU verification of ulg-games
+    assumes: Headless chromium_headless_shell-1248 executes WebGPU/Vulkan and records WebM playtests; physical HMD ergonomics require separate headset testing.
+    authored: "2026-12-30"
+    criteria:
+      - id: architecture
+        kind: model_verified
+        model_name: ulg-games-suite
+        severity: high
+        label: Verify shared ULG2 engine and four game module boundaries
+      - &check_base
+        id: unit
+        kind: runtime_event
+        event_kinds: [test_result]
+        event_schemas: [icc.test_execution.v1]
+        event_contract_ids: [icc.test_execution.v1]
+        event_lanes: [tests]
+        event_names: [ulg-unit]
+        event_statuses: [PASS]
+        event_source_policy: exact_clean_current
+        severity: critical
+        label: Pass unit tests across all four games and shared ULG2 engine
+      - <<: *check_base
+        id: build
+        event_names: [ulg-build]
+        severity: high
+        label: Build all multi-page Vite bundles cleanly
+      - <<: *check_base
+        id: e2e
+        event_names: [ulg-e2e]
+        severity: critical
+        label: Pass headless Vulkan WebGPU E2E tests for Hub and all four games
+      - <<: *check_base
+        id: videocap
+        event_names: [ulg-videocap]
+        severity: high
+        label: Record and pass interactive WebM playtests for all four games

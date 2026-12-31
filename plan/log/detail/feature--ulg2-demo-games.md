@@ -48,3 +48,32 @@ Build three demo games using the `ulg2` branch of ULG:
   - `fortress.e2e.mjs` (13.8 s): `status: ready`, `llmDecisionsCount: 6`, `tokensGenerated: 179`, valid JSON Overseer reply, `caveIns: 1`, `smeltedIngots: 2`, `steamEruptions: 1`, `fvm.peakTempK: 378.6 K`, `gasEvolvedKg: 0.080 kg`.
 - Visual inspection of `hub-01.png`, `quake-01..03.png`, `voxelcraft-01..03.png`, and `fortress-01..03.png` passed.
 - Attribution grep clean; `journalctl -k` clean of GPU Xid/OOM/NVRM errors; `/home/cos/projects/ulg` and `/home/cos/projects/peercompute` untouched by this work.
+
+
+## 2026-12-30 — Loop 1: ICC onboarding, 10-loop vibe-plan & WebM videocap baseline
+
+### Actions
+
+- Authored `.icc/{agent-enforcement,architecture-model,completion-oracles}.yaml` and onboarded `ulg-games` into ICC (`index`, `memory`, `graph_store`, `search_store`, `substrate`, and git history all FRESH).
+- Populated `plan/todo/loop-01..10`, updated `plan/todo/priority.md`, `plan/arch/stack.md`, and `plan/test/test.md` (without touching `plan/plan.md`).
+- Added `npm run test:videocap` (`tests/playwright.videocap.config.mjs` + `tests/e2e/playtest-videocap.e2e.mjs`) recording real interactive 720p WebM playtests across all 4 games (`4/4` passed in `51.2 s`, `0` errors).
+
+### Loop 1 Videocap Shortfalls (observed directly via `read_file` VideoOptions)
+
+- **ULG-Quake (`quake-loop.webm`, 4.3 MB):**
+  - Q1: Spawned props sit directly in front of player blocking path; `triggerTestBlast()` carved walls behind/beside props (`Props: 0 blown`).
+  - Q2: `#ulg-hud` and `#mat-scanner` flash over black background for ~0.5 s before the BSP level renders.
+  - Q3: Missing muzzle-flash dynamic light and ballistic steel/copper ricochet spark streaks.
+  - Q4: Missing WebXR / SBS stereo mode.
+- **ULG-Craft (`voxelcraft-loop.webm`, 3.3 MB):**
+  - C1: `Visor: IR` washes terrain into flat olive-yellow lacking crisp cool-indigo/hot-radiative contrast (`00:07`).
+  - C2: `#tool-bar` shows `Pick: Cu 100%` over black screen before chunk meshes upload (`00:00`).
+  - C3: Missing WebXR / SBS stereo mode (`renderStereoFrame()`).
+- **ULG-Fortress (`fortress-loop.webm`, 5.9 MB):**
+  - F1: `Visor: IR` washes stone into flat cyan-grey without incandescent hot-spot pop on 2170 K cave-in/forge (`00:13`).
+  - F2: Overlapping speech bubbles when dwarves huddle in the Great Hall (`00:08`–`00:10`).
+  - F3: Missing WebXR tabletop diorama stereo mode.
+- **ULG-Rash (`roadrash-loop.webm`, 2.2 MB):**
+  - R1: Telemetry after `selectTrack('sierra')` still displays stale `MPM: 182 pts (182 molten)` from previous track wipeout (`00:07`–`00:10`).
+  - R2: `Visor: IR` turns Sierra sky and desert into flat pale blue-grey without crisp exhaust/engine thermal separation (`00:08`–`00:10`).
+  - R3: Starts dead last (`POS 12 / 12`) without a staggered grid/countdown; missing WebXR handlebar-cockpit stereo mode.

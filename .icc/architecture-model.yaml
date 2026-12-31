@@ -1,0 +1,74 @@
+version: 1
+repo: ulg-games
+name: ulg-games-suite
+components:
+  - id: shared-ulg
+    role: engine
+    modules: ["src/shared/*.js"]
+    entry_points:
+      - {path: src/shared/ulgPhysicsBridge.js, symbol: createUlgGamePhysicsWorld}
+      - {path: src/shared/ulgPbrGpuRenderer.js, symbol: createUlgPbrGpuRenderer}
+  - id: quake
+    role: game
+    modules: ["src/quake/*.js"]
+    entry_points:
+      - {path: src/quake/ulgQuakeDestruction.js, symbol: createQuakeDestructionManager}
+  - id: voxelcraft
+    role: game
+    modules: ["src/voxelcraft/*.js"]
+    entry_points:
+      - {path: src/voxelcraft/voxelWorld.js, symbol: createVoxelCraftWorld}
+      - {path: src/voxelcraft/ulgCraftPhysics.js, symbol: createCraftPhysics}
+  - id: fortress
+    role: game
+    modules: ["src/fortress/*.js"]
+    entry_points:
+      - {path: src/fortress/fortressWorld.js, symbol: createFortressWorld}
+      - {path: src/fortress/peercomputeDwarfBrain.js, symbol: createPeerComputeDwarfBrain}
+  - id: roadrash
+    role: game
+    modules: ["src/roadrash/*.js"]
+    entry_points:
+      - {path: src/roadrash/roadPhysics.js, symbol: createRoadRashSimulation}
+      - {path: src/roadrash/roadRenderer.js, symbol: createRoadRashRenderer}
+  - id: hub
+    role: presentation
+    modules: ["src/hub/*.js"]
+dataflows:
+  - id: quake-to-shared
+    producer: quake
+    consumer: shared-ulg
+    key_space: {kind: frame, identifier: frameIndex}
+  - id: craft-to-shared
+    producer: voxelcraft
+    consumer: shared-ulg
+    key_space: {kind: frame, identifier: frameIndex}
+  - id: fortress-to-shared
+    producer: fortress
+    consumer: shared-ulg
+    key_space: {kind: frame, identifier: frameIndex}
+  - id: roadrash-to-shared
+    producer: roadrash
+    consumer: shared-ulg
+    key_space: {kind: frame, identifier: frameIndex}
+invariants:
+  - id: unit-physics-and-contracts
+    kind: exercise
+    severity: critical
+    capability: Pass unit tests covering all 4 games, materials, physics, and PeerCompute contracts
+    evidence: {trace_event_kind: test_result, trace_name_pattern: "^ulg-unit$"}
+  - id: production-build
+    kind: exercise
+    severity: high
+    capability: Build all 5 Vite multi-page entry points cleanly
+    evidence: {trace_event_kind: test_result, trace_name_pattern: "^ulg-build$"}
+  - id: webgpu-e2e-suite
+    kind: exercise
+    severity: critical
+    capability: Verify all 4 games and Hub under headless Vulkan WebGPU Playwright E2E
+    evidence: {trace_event_kind: test_result, trace_name_pattern: "^ulg-e2e$"}
+  - id: videocap-playtest-suite
+    kind: exercise
+    severity: high
+    capability: Record real interactive WebM playtest videos for all 4 games
+    evidence: {trace_event_kind: test_result, trace_name_pattern: "^ulg-videocap$"}
