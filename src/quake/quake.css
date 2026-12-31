@@ -237,3 +237,48 @@ canvas {
   font: 700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   color: #e2e8f0;
 }
+
+.blast-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 19;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle, transparent 48%, rgba(239, 68, 68, 0.55) 100%);
+  transition: opacity 0.08s ease-out;
+}
+
+.mat-scanner {
+  position: fixed;
+  left: 50%;
+  bottom: calc(21% + 30px);
+  transform: translateX(-50%);
+  z-index: 23;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(11, 15, 24, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  font: 700 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #f1f5f9;
+  pointer-events: none;
+}
+.mat-scanner.hot {
+  border-color: rgba(251, 146, 60, 0.9);
+  color: #fde68a;
+}
+.scan-bar {
+  width: 48px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(30, 41, 59, 0.9);
+  overflow: hidden;
+}
+.scan-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #ef4444, #fbbf24 55%, #4ade80);
+  transition: width 0.1s linear;
+}

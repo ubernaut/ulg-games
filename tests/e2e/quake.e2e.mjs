@@ -68,11 +68,34 @@ test('ULG-Quake loads e1m1 with Gate 1-2 PBR materials, live WebGPU destruction,
   expect(after.crosshairMaterial.rho0).toBeGreaterThan(0);
   await page.screenshot({ path: 'test-results/quake-03-crater-rubble.png' });
 
-  // Verify EM-Spectrum Thermal IR visor
-  await page.evaluate(() => window.__ULG_QUAKE__.setVisor('ir'));
+  // Verify EM-Spectrum Thermal IR visor + Tactical Flashlight + clean e1m1 -> start map transition
+  await page.evaluate(() => {
+    window.__ULG_QUAKE__.toggleFlashlight();
+    window.__ULG_QUAKE__.setVisor('ir');
+  });
   await page.waitForTimeout(350);
   await page.screenshot({ path: 'test-results/quake-04-thermal-visor.png' });
-  await page.evaluate(() => window.__ULG_QUAKE__.setVisor('vis'));
+  const flOn = await page.evaluate(() => window.__ULG_QUAKE__.flashlightOn);
+  expect(flOn).toBe(true);
+  await page.evaluate(() => {
+    window.__ULG_QUAKE__.toggleFlashlight();
+    window.__ULG_QUAKE__.setVisor('vis');
+  });
+
+  // Verify clean multi-map switch (e1m1 -> start)
+  await page.evaluate(() => window.__ULG_QUAKE__.switchMap('start'));
+  await page.waitForFunction(() => Boolean(window.__ULG_QUAKE__.ready && window.__ULG_QUAKE__.mapName === 'start' && window.__ULG_QUAKE__.destructionStats.registeredSurfaces > 20), {
+    timeout: 30_000
+  });
+  await page.waitForTimeout(450);
+  const afterMap = await page.evaluate(() => ({
+    mapName: window.__ULG_QUAKE__.mapName,
+    uncapturedErrors: window.__ULG_QUAKE__.uncapturedErrors,
+    registeredSurfaces: window.__ULG_QUAKE__.destructionStats.registeredSurfaces
+  }));
+  console.log('ULG-Quake switched map:', JSON.stringify(afterMap));
+  expect(afterMap.mapName).toBe('start');
+  expect(afterMap.uncapturedErrors).toEqual([]);
 
   expect(pageErrors, `pageErrors: ${pageErrors.join('\n')}`).toEqual([]);
   const fatalConsole = consoleErrors.filter((e) => !e.includes('favicon') && !e.includes('AudioContext'));

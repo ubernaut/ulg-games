@@ -495,8 +495,12 @@ export function createQuakeDestructionManager({
         if (nextStage > (cell.crackStage || 0)) {
           cell.crackStage = nextStage;
           const surf = cell.surfaces[0];
-          const maxSpan = surf ? Math.max(surf.maxQ[0] - surf.minQ[0], surf.maxQ[1] - surf.minQ[1], surf.maxQ[2] - surf.minQ[2]) : 999;
-          if (surf && !surf.carved && maxSpan <= 180 && surf.vertsQ?.length >= 9) {
+          const sx = surf ? surf.maxQ[0] - surf.minQ[0] : 0;
+          const sy = surf ? surf.maxQ[1] - surf.minQ[1] : 0;
+          const sz = surf ? surf.maxQ[2] - surf.minQ[2] : 0;
+          const dims = [sx, sy, sz].sort((a, b) => a - b);
+          // Only stamp cracks on broad solid wall panels so narrow doorway beams never get overhanging spider-webs
+          if (surf && !surf.carved && dims[1] >= 48 && dims[2] <= 180 && surf.vertsQ?.length >= 9) {
             const normalQ = estimateSurfaceNormalQ(surf, originOffsetQ);
             const v0x = surf.vertsQ[0], v0y = surf.vertsQ[1], v0z = surf.vertsQ[2];
             const sd = (cell.posQ[0] - v0x) * normalQ[0] + (cell.posQ[1] - v0y) * normalQ[1] + (cell.posQ[2] - v0z) * normalQ[2];
@@ -506,7 +510,7 @@ export function createQuakeDestructionManager({
                 normalQ,
                 matKey: cell.matKey,
                 weaponKind: 'fracture',
-                radiusQ: 24 + nextStage * 12,
+                radiusQ: Math.min(dims[1] * 0.65, 22 + nextStage * 10),
                 carved: false
               });
             }

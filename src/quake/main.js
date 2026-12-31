@@ -105,12 +105,16 @@ async function main() {
     propsStats: null,
     crosshairMaterial: null,
     fvmKnockbackEvents: 0,
+    monsterShockEvents: 0,
+    flashlightOn: false,
     fps: 0,
     frames: 0,
     triggerTestBlast: null,
     triggerLightningArc: null,
     spawnProps: null,
     setVisor: null,
+    toggleFlashlight: null,
+    switchMap: null,
     giveArsenal: null,
     resetTerrain: null
   };
@@ -217,6 +221,33 @@ async function main() {
       document.getElementById('hud-body')?.classList.toggle('collapsed');
     });
 
+    const scanEl = document.getElementById('mat-scanner');
+    const scanLabel = document.getElementById('scan-label');
+    const scanFill = document.getElementById('scan-fill');
+    const vignetteEl = document.getElementById('blast-vignette');
+    const flashBtn = document.getElementById('btn-flash');
+    let flashlightSpot = null;
+    let vignetteAlpha = 0;
+
+    const attachFlashlight = (targetScene) => {
+      if (!targetScene) return;
+      flashlightSpot = new THREE.SpotLight(0xfff1d6, state.flashlightOn ? 38 : 0, 620, 0.44, 0.45, 0.55);
+      flashlightSpot.name = 'ulg_quake_flashlight';
+      targetScene.add(flashlightSpot);
+      targetScene.add(flashlightSpot.target);
+    };
+    const toggleFlashlight = () => {
+      state.flashlightOn = !state.flashlightOn;
+      if (flashlightSpot) flashlightSpot.intensity = state.flashlightOn ? 38 : 0;
+      if (flashBtn) flashBtn.textContent = `Light (F): ${state.flashlightOn ? 'ON' : 'OFF'}`;
+      return state.flashlightOn;
+    };
+    state.toggleFlashlight = toggleFlashlight;
+    flashBtn?.addEventListener('click', toggleFlashlight);
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyF') toggleFlashlight();
+    });
+
     const updateHudReadout = (inLevel, originQ, dirQ) => {
       const hit = inLevel ? destruction.inspectRay(originQ, dirQ, 1400) : null;
       const dStats = destruction.getStats();
@@ -229,6 +260,18 @@ async function main() {
       state.propsStats = prStats;
       if (overlay?.gpu) {
         state.uncapturedErrors = overlay.gpu.uncapturedErrors;
+      }
+
+      if (scanLabel && scanFill && scanEl) {
+        if (hit) {
+          scanLabel.textContent = `${hit.matKey} · ${hit.rho0.toFixed(0)} kg/m³ · ${hit.tempK.toFixed(0)} K · ${hit.integrityPct}%`;
+          scanFill.style.width = `${hit.integrityPct}%`;
+          scanEl.classList.toggle('hot', hit.tempK > hit.tMelt * 0.65);
+        } else {
+          scanLabel.textContent = 'Scanning surface...';
+          scanFill.style.width = '100%';
+          scanEl.classList.remove('hot');
+        }
       }
 
       if (matReadout) {
@@ -304,6 +347,10 @@ async function main() {
         onHudUpdate: ({ dt, originQ, fwd }) => {
           decalsManager?.update(dt);
           vfxManager?.update(dt);
+          if (flashlightSpot) {
+            flashlightSpot.position.set(originQ[0], originQ[1], originQ[2]);
+            flashlightSpot.target.position.set(originQ[0] + fwd[0] * 120, originQ[1] + fwd[1] * 120, originQ[2] + fwd[2] * 120);
+          }
           state.frames += 1;
           fpsAccum += dt;
           fpsCount += 1;
@@ -317,6 +364,7 @@ async function main() {
       });
       decalsManager = createQuakeDecalManager(arena.scene);
       vfxManager = createQuakeVfxManager(arena.scene);
+      attachFlashlight(arena.scene);
       activeWebGlCanvas = arena.renderer.domElement;
       state.triggerTestBlast = arena.fireBlast;
       state.triggerLightningArc = arena.fireLightning;
@@ -364,6 +412,7 @@ async function main() {
     if (loadingLabel) loadingLabel.textContent = 'Starting Quake engine & WebGPU multiphysics...';
     await Host_Init(parms);
     installPbrLighting(scene, renderer);
+    attachFlashlight(scene);
     activeWebGlCanvas = renderer?.domElement || null;
 
     propsManager = createQuakePropsManager({ scene, destructionManager: destruction });
@@ -487,13 +536,18 @@ async function main() {
     state.giveArsenal = giveArsenal;
     state.resetTerrain = resetTerrain;
 
-    mapSelect?.addEventListener('change', (ev) => {
-      const m = ev.target.value;
+    const switchMap = (m) => {
       state.mapName = m;
       centeredForMap = false;
       propsManager.clearProps();
+      decalsManager.clear();
+      vfxManager.clear();
+      if (mapSelect && [...mapSelect.options].some((o) => o.value === m)) mapSelect.value = m;
       Cbuf_AddText(`map ${m}\n`);
-    });
+      return m;
+    };
+    state.switchMap = switchMap;
+    mapSelect?.addEventListener('change', (ev) => switchMap(ev.target.value));
     document.getElementById('btn-arsenal')?.addEventListener('click', giveArsenal);
     document.getElementById('btn-blast')?.addEventListener('click', triggerTestBlast);
     document.getElementById('btn-lightning')?.addEventListener('click', triggerLightningArc);
@@ -548,6 +602,14 @@ async function main() {
       Host_Frame(dt);
       decalsManager.update(dt);
       vfxManager.update(dt);
+      if (flashlightSpot) {
+        flashlightSpot.position.set(r_origin[0], r_origin[1], r_origin[2]);
+        flashlightSpot.target.position.set(r_origin[0] + vpn[0] * 140, r_origin[1] + vpn[1] * 140, r_origin[2] + vpn[2] * 140);
+      }
+      if (vignetteAlpha > 0 && vignetteEl) {
+        vignetteAlpha = Math.max(0, vignetteAlpha - dt * 1.8);
+        vignetteEl.style.opacity = String(vignetteAlpha.toFixed(2));
+      }
 
       const inLevel = Boolean(cl && cl.worldmodel && sv && sv.active);
       if (inLevel && !centeredForMap && state.frames >= 4 && destruction.getStats().registeredSurfaces > 0) {
@@ -562,11 +624,21 @@ async function main() {
       }
 
       if (overlay && inLevel) {
-        // Build entity probes (player + up to 15 props) for live FVM shockwave feedback
+        // Build entity probes (player + live sv.edicts monsters + props) for live FVM shockwave feedback
         const probesQ = [[r_origin[0], r_origin[1], r_origin[2]]];
+        const probeEnts = [sv?.edicts?.[1] || null];
+        if (Array.isArray(sv?.edicts)) {
+          for (let i = 2; i < sv.edicts.length && probesQ.length < 12; i += 1) {
+            const e = sv.edicts[i];
+            if (e?.v?.origin && e.v.health > 0 && ((e.v.flags || 0) & 32)) {
+              probesQ.push([e.v.origin[0], e.v.origin[1], e.v.origin[2]]);
+              probeEnts.push(e);
+            }
+          }
+        }
         for (let i = 0; i < propsManager.props.length && probesQ.length < 16; i += 1) {
           const p = propsManager.props[i];
-          if (!p.detonated) probesQ.push(p.posQ);
+          if (!p.detonated) { probesQ.push(p.posQ); probeEnts.push(null); }
         }
         const probes = overlay.updateAndRender({
           dtS: dt,
@@ -577,21 +649,29 @@ async function main() {
           entityProbesQ: probesQ,
           clipBottomHud: true
         });
-        // Apply gentle clamped shockwave knockback to player velocity when overpressure spikes
-        const playerProbe = probes?.[0];
-        const playerEnt = sv?.edicts?.[1];
-        if (playerProbe && playerEnt?.v?.velocity && newtime - lastKnockbackAt > 0.25) {
-          if (Math.abs(playerProbe.overpressurePa) > 12000) {
-            lastKnockbackAt = newtime;
-            state.fvmKnockbackEvents += 1;
-            // Convert ULG velocity (X=right, Y=up, Z=back) back to Quake velocity (X=fwd, Y=left, Z=up)
-            const qvx = Math.max(-90, Math.min(90, -playerProbe.vel[2] * 18));
-            const qvy = Math.max(-90, Math.min(90, -playerProbe.vel[0] * 18));
-            const qvz = Math.max(0, Math.min(80, playerProbe.vel[1] * 15));
-            if (Number.isFinite(qvx) && Number.isFinite(qvy) && Number.isFinite(qvz)) {
-              playerEnt.v.velocity[0] += qvx;
-              playerEnt.v.velocity[1] += qvy;
-              playerEnt.v.velocity[2] += qvz;
+        // Apply gentle clamped shockwave knockback to player & nearby monsters
+        if (probes && newtime - lastKnockbackAt > 0.25) {
+          for (let pi = 0; pi < probes.length && pi < probeEnts.length; pi += 1) {
+            const pr = probes[pi];
+            const ent = probeEnts[pi];
+            if (!pr || !ent?.v?.velocity) continue;
+            const thresh = pi === 0 ? 12000 : 10000;
+            if (Math.abs(pr.overpressurePa) > thresh) {
+              if (pi === 0) {
+                lastKnockbackAt = newtime;
+                state.fvmKnockbackEvents += 1;
+                vignetteAlpha = Math.min(0.65, 0.35 + Math.abs(pr.overpressurePa) / 1e5);
+              } else {
+                state.monsterShockEvents += 1;
+              }
+              const qvx = Math.max(-90, Math.min(90, -pr.vel[2] * 18));
+              const qvy = Math.max(-90, Math.min(90, -pr.vel[0] * 18));
+              const qvz = Math.max(0, Math.min(80, pr.vel[1] * 15));
+              if (Number.isFinite(qvx) && Number.isFinite(qvy) && Number.isFinite(qvz)) {
+                ent.v.velocity[0] += qvx;
+                ent.v.velocity[1] += qvy;
+                ent.v.velocity[2] += qvz;
+              }
             }
           }
         }
