@@ -197,12 +197,19 @@ export function createFallbackSlipgateArena({
   weaponRim.position.set(12, 12, -2);
   camera.add(weaponRim);
 
-  // Subtle centered crosshair
+  // Subtle centered crosshair (+ sibling right-eye crosshair for SBS stereo)
   const crosshair = document.createElement('div');
   crosshair.className = 'fb-crosshair';
   crosshair.style.cssText = 'position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);color:rgba(251,146,60,0.92);font:700 20px/1 ui-monospace,monospace;pointer-events:none;z-index:12;text-shadow:0 0 6px rgba(0,0,0,0.9);';
   crosshair.textContent = '+';
   container.appendChild(crosshair);
+
+  const crosshairR = document.createElement('div');
+  crosshairR.id = 'fb-crosshair-r';
+  crosshairR.className = 'fb-crosshair fb-crosshair-r';
+  crosshairR.style.cssText = 'position:fixed;left:75%;top:45%;transform:translate(-50%,-50%);color:rgba(251,146,60,0.92);font:700 20px/1 ui-monospace,monospace;pointer-events:none;z-index:12;text-shadow:0 0 6px rgba(0,0,0,0.9);';
+  crosshairR.textContent = '+';
+  container.appendChild(crosshairR);
 
   // Classic Quake centered/slight-right sculpted weapon viewmodels (NO flat black octagon facing camera!)
   const makePart = (geo, mat, pos, rot = null) => {
@@ -540,7 +547,11 @@ export function createFallbackSlipgateArena({
     return { launched: true };
   }
 
-  function fireBlast() {
+  let lastBlastAt = -10;
+  function fireBlast({ bypassCooldown = false } = {}) {
+    const nowS = performance.now() / 1000;
+    if (!bypassCooldown && nowS - lastBlastAt < 0.35) return null;
+    lastBlastAt = nowS;
     weaponRecoil = 1.2; muzzleTimer = 0.12;
     const fwd = getForward();
     const hit = destructionManager.inspectRay(originQ, fwd, 560);
@@ -591,7 +602,10 @@ export function createFallbackSlipgateArena({
     const order = [1, 2, 3];
     setWeapon(order[(order.indexOf(activeWeapon) + (e.deltaY > 0 ? 1 : 2)) % 3]);
   };
+  const isFormEl = (el) => el && ['SELECT', 'INPUT', 'TEXTAREA'].includes(el.tagName);
   const onKeyDown = (e) => {
+    if (isFormEl(e.target) || isFormEl(document.activeElement)) return;
+    if ((e.code === 'Space' || e.code === 'Enter') && (e.target?.tagName === 'BUTTON' || document.activeElement?.tagName === 'BUTTON')) return;
     keys.add(e.code);
     if (e.code === 'Digit1') setWeapon(1);
     if (e.code === 'Digit2') setWeapon(2);
@@ -732,7 +746,7 @@ export function createFallbackSlipgateArena({
       muzzleLight.intensity = 0;
     }
     const xrMode = xrMgr?.getMode?.() || 'flat';
-    const sbsStereo = xrMode === 'stereo-preview';
+    const sbsStereo = xrMode === 'stereo-preview' && !renderer.xr.isPresenting;
     const moveMag = Math.min(1, Math.hypot(mx, my));
     weaponPivot.position.set(1.6 + Math.sin(now * 6) * 0.4 * moveMag, -7.8 + Math.abs(Math.cos(now * 6)) * 0.4 * moveMag, (sbsStereo ? -18.5 : -14.5) + weaponRecoil * 3.8);
 
@@ -747,15 +761,23 @@ export function createFallbackSlipgateArena({
     const elDrones = document.getElementById('fb-drones');
     if (elDrones) elDrones.textContent = String(aliveDrones);
 
+    const rawIpd = xrMgr?.ipdM;
+    const resolvedIpdM = (rawIpd !== null && rawIpd !== undefined && rawIpd !== '' && Number.isFinite(Number(rawIpd)) && Number(rawIpd) >= 0)
+      ? Math.min(0.25, Number(rawIpd))
+      : 0.064;
     const cssWCheck = renderer.domElement.clientWidth || window.innerWidth || 1280;
     if (sbsStereo && cssWCheck >= 2) {
       const cssW = cssWCheck;
       const cssH = renderer.domElement.clientHeight || window.innerHeight || 720;
-      const cssHalfW = Math.floor(cssW * 0.5);
+      const dpr = renderer.getPixelRatio();
+      const fullW = Math.max(2, Math.round(cssW * dpr));
+      const fullH = Math.max(1, Math.round(cssH * dpr));
+      const halfPx = Math.floor(fullW * 0.5);
+      const cssHalfW = halfPx / dpr;
       const prevAspect = camera.aspect;
       const prevAutoClear = renderer.autoClear;
-      const halfIpdQ = (xrMgr?.ipdM || 0.064) * 0.5 * 37.5;
-      camera.aspect = Math.max(0.25, cssHalfW / Math.max(1, cssH));
+      const halfIpdQ = resolvedIpdM * 0.5 * 37.5;
+      camera.aspect = Math.max(0.25, halfPx / fullH);
       camera.updateProjectionMatrix();
       renderer.autoClear = false;
       renderer.setScissorTest(true);
@@ -795,7 +817,7 @@ export function createFallbackSlipgateArena({
         clipBottomHud: true,
         clipBottomHudPx: 66,
         stereoActive: sbsStereo,
-        ipdM: xrMgr?.ipdM || 0.064
+        ipdM: resolvedIpdM
       });
       onHudUpdate?.({ dt, originQ, fwd, probes });
     } else {
@@ -830,6 +852,11 @@ export function createFallbackSlipgateArena({
     muzzleStar.visible = false;
     muzzleLight.intensity = 0;
     lastHazardAt = -10;
+    lastBlastAt = -10;
+    lastXrFire = false;
+    lastXrAlt = false;
+    lastXrJump = false;
+    lastXrVisor = false;
     rightDragging = false;
     touchMove = { x: 0, y: 0 };
     keys.clear();
@@ -839,6 +866,8 @@ export function createFallbackSlipgateArena({
     armor = 100;
     attachedDecals?.clear?.();
     attachedVfx?.clear?.();
+    attachedProps?.clearProps?.();
+    attachedProps?.spawnShowcasePropsAround?.([0, 0, 32], [1, 0, 0]);
     destructionManager.restoreTerrain?.();
     overlay?.recenterPhysicsWindow([0, 0, 32]);
   };
@@ -880,6 +909,7 @@ export function createFallbackSlipgateArena({
       banner.remove();
       lockHint.remove();
       crosshair.remove();
+      crosshairR.remove();
       statusBar.remove();
       for (const r of rockets) scene.remove(r.mesh);
       rockets.length = 0;

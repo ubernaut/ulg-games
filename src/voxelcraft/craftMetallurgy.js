@@ -31,10 +31,10 @@ export function buildSmeltingRecipes() {
     Object.freeze({
       id: 'smelt_iron',
       label: 'Smelt Iron',
-      equation: 'Fe2O3 + 3/2 C -> 2 Fe + 3/2 CO2',
+      equation: '2 Fe2O3 + 3 C -> 4 Fe + 3 CO2',
       minTempK: 1150,
-      inputs: Object.freeze([{ key: 'Fe2O3', qty: 1 }, { key: 'C', qty: 2 }]),
-      outputs: Object.freeze([{ key: 'Fe', qty: 2 }]),
+      inputs: Object.freeze([{ key: 'Fe2O3', qty: 2 }, { key: 'C', qty: 3 }]),
+      outputs: Object.freeze([{ key: 'Fe', qty: 4 }]),
       enthalpyJKg: 0,
       isExothermic: false,
       vitrifiedOutput: false,
@@ -94,7 +94,7 @@ export function buildSmeltingRecipes() {
       label: 'Synth Fuel (C8H18)',
       equation: '8 C + 9 H2O -> C8H18 + 9/2 O2',
       minTempK: 680,
-      inputs: Object.freeze([{ key: 'C', qty: 4 }, { key: 'H2O', qty: 4 }]),
+      inputs: Object.freeze([{ key: 'C', qty: 8 }, { key: 'H2O', qty: 9 }]),
       outputs: Object.freeze([{ key: 'C8H18', qty: 1 }]),
       enthalpyJKg: fuelEnthalpy,
       isExothermic: false,
@@ -107,7 +107,7 @@ export function buildSmeltingRecipes() {
       equation: naRxn?.equation || '2 Na + 2 H2O -> 2 NaOH + H2',
       minTempK: naRxn?.activationK || 280,
       inputs: Object.freeze([{ key: 'Na', qty: 2 }, { key: 'H2O', qty: 2 }]),
-      outputs: Object.freeze([{ key: 'NaOH', qty: 2 }]),
+      outputs: Object.freeze([]),
       enthalpyJKg: naRxn?.enthalpyJKg || 4.0e6,
       isExothermic: true,
       familyId: naRxn?.familyId || 'active-metal-water-hydroxide',
@@ -119,7 +119,7 @@ export function buildSmeltingRecipes() {
 
 const STARTER_STOCK = Object.freeze({
   Fe2O3: 8,
-  C: 10,
+  C: 12,
   Al: 6,
   SiO2: 12,
   Cu: 8,
@@ -158,6 +158,7 @@ export function createCraftInventory(bank) {
     if (!key || count <= 0) return;
     if (vitrified && key === 'SiO2') {
       glassBlocks += count;
+      return;
     }
     stock.set(key, (stock.get(key) || 0) + count);
   }

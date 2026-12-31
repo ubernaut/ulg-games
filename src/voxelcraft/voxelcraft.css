@@ -52,6 +52,7 @@ html, body {
 body.craft-stereo #craft-sbs-divider { display: block; }
 body.craft-stereo .crosshair:not(.crosshair-r) { left: 25%; }
 body.craft-stereo .crosshair-r { display: block; }
+body.craft-stereo .mine-bar { left: 25%; }
 body.craft-stereo #craft-lock-hint,
 body.craft-stereo #tool-bar,
 body.craft-stereo .craft-drawer { display: none !important; }
@@ -83,7 +84,13 @@ body.craft-stereo .slot-swatch {
   width: 15px;
   height: 15px;
 }
-body.craft-stereo .slot-key { font-size: 7.5px; }
+body.craft-stereo .slot-key {
+  font-size: 7.5px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 body.craft-stereo .slot-count { font-size: 7px; }
 @media (hover: hover) and (pointer: fine) {
   body.craft-stereo .ulg-touch-toggle { display: none; }

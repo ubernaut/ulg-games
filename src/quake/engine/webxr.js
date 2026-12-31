@@ -65,8 +65,9 @@ export function isSbsStereoActive() {
 
 export function setSbsIpdM( ipd ) {
 
+	if ( ipd === null || ipd === undefined || ipd === '' ) return;
 	const v = Number( ipd );
-	if ( Number.isFinite( v ) && v >= 0 ) sbsIpdM = v;
+	if ( Number.isFinite( v ) && v >= 0 ) sbsIpdM = Math.min( 0.25, v );
 
 }
 

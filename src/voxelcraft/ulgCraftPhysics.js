@@ -184,7 +184,18 @@ export function createCraftPhysics(device, world) {
     reactionEvents += 1;
     thermiteReactions += 1;
     const rx = x;
-    const ry = preserveCrucible && world.inBounds(x, y + 1, z) ? y + 1 : y;
+    let ry = y;
+    if (preserveCrucible) {
+      if (world.inBounds(x, y + 1, z) && !world.isSolid(x, y + 1, z)) {
+        ry = y + 1;
+      } else {
+        let foundY = y;
+        for (let ty = y + 1; ty < Math.min(world.dims?.[1] || 48, y + 6); ty += 1) {
+          if (world.inBounds(x, ty, z) && !world.isSolid(x, ty, z)) { foundY = ty; break; }
+        }
+        ry = foundY;
+      }
+    }
     const rz = z;
     if (preserveCrucible) {
       world.setTemp(x, y, z, Math.max(2150.0, world.getTemp(x, y, z)));
@@ -244,7 +255,9 @@ export function createCraftPhysics(device, world) {
   }
 
   function placeBlock(x, y, z, matKey, { vitrified = false, consume = false, playerPos = null } = {}) {
-    if (!world.inBounds(x, y, z)) return false;
+    if (!world.inBounds(x, y, z) || y <= 0) return false;
+    const existing = world.getMat(x, y, z);
+    if (existing !== 0 && existing !== world.ids.water) return false;
     const mId = world.idOf(matKey);
     if (playerPos && mId !== world.ids.water) {
       const px = playerPos[0], py = playerPos[1], pz = playerPos[2];

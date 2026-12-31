@@ -94,6 +94,17 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
 
   function spawnEventBurst(ev) {
     if (!ev?.posWorld || gpu.lost) return;
+    if (!anchorInitialized) {
+      if (Array.isArray(ev.fwdWorld) && ev.fwdWorld.length === 3) {
+        lastPlayerFwd[0] = Number(ev.fwdWorld[0]) || 0;
+        lastPlayerFwd[1] = 0;
+        lastPlayerFwd[2] = Number(ev.fwdWorld[2]) || -1;
+      }
+      anchorWorld[0] = ev.posWorld[0];
+      anchorWorld[1] = ev.posWorld[1];
+      anchorWorld[2] = ev.posWorld[2];
+      anchorInitialized = true;
+    }
     const local = toLocal(ev.posWorld);
     if (local[0] < -34 || local[0] > 34 || local[2] < -34 || local[2] > 34) return;
 

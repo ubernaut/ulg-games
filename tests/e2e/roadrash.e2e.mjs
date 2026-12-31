@@ -56,8 +56,12 @@ test('ULG-Rash loads Pacific Coast Highway with live WebGPU sparks, nitro FVM pl
 
   await page.evaluate(() => window.__ULG_ROADRASH__.setVisor('uv'));
   await page.waitForTimeout(100);
-  const uvTitle = await page.locator('#em-scale-title').textContent();
-  expect(uvTitle).toContain('UV');
+  const uvMeta = await page.evaluate(() => ({
+    title: document.querySelector('#em-scale-title')?.textContent || '',
+    hasUvClass: Boolean(document.querySelector('.em-scale-bar')?.classList.contains('preset-uv'))
+  }));
+  expect(uvMeta.title).toContain('UV');
+  expect(uvMeta.hasUvClass).toBe(true);
 
   await page.evaluate(() => {
     window.__ULG_ROADRASH__.setVisor('vis');
@@ -67,21 +71,33 @@ test('ULG-Rash loads Pacific Coast Highway with live WebGPU sparks, nitro FVM pl
   const xrState = await page.evaluate(() => {
     const dash = document.querySelector('#rash-dash')?.getBoundingClientRect();
     const pos = document.querySelector('#dash-pos')?.getBoundingClientRect();
+    const touchEl = document.querySelector('.ulg-touch-toggle');
     return {
       mode: window.__ULG_ROADRASH__.webxr.getMode(),
       cam: window.__ULG_ROADRASH__.cameraMode,
       dashRight: dash ? dash.right : 9999,
       halfW: window.innerWidth * 0.5,
-      posHeight: pos ? pos.height : 999
+      posHeight: pos ? pos.height : 999,
+      touchHidden: touchEl ? getComputedStyle(touchEl).display === 'none' : true
     };
   });
   expect(xrState.mode).toBe('stereo-preview');
   expect(xrState.cam).toBe('cockpit');
   expect(xrState.dashRight).toBeLessThanOrEqual(xrState.halfW + 4);
   expect(xrState.posHeight).toBeLessThan(28);
+  expect(xrState.touchHidden).toBe(true);
   await page.screenshot({ path: 'test-results/roadrash-05-sbs-stereo.png' });
   await page.evaluate(() => window.__ULG_ROADRASH__.webxr.setStereoPreview(false));
   await page.waitForTimeout(200);
+
+  // Verify garage modal pauses simulation progression (allow one throttled HUD tick to settle)
+  await page.click('#btn-garage');
+  await page.waitForTimeout(180);
+  const distPausedStart = await page.evaluate(() => window.__ULG_ROADRASH__.distanceM);
+  await page.waitForTimeout(350);
+  const distPausedEnd = await page.evaluate(() => window.__ULG_ROADRASH__.distanceM);
+  expect(Math.abs(distPausedEnd - distPausedStart)).toBeLessThan(0.01);
+  await page.click('#btn-garage-close');
 
   const mutedOn = await page.evaluate(() => window.__ULG_ROADRASH__.toggleAudio());
   const mutedOff = await page.evaluate(() => window.__ULG_ROADRASH__.toggleAudio());

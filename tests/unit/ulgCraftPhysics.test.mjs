@@ -82,11 +82,13 @@ test('craftMetallurgy enforces ULG2 tool ordering, smelting recipes & live react
   const feBefore = inv.getCount('Fe');
   const smeltRes = inv.smelt('smelt_iron');
   assert.equal(smeltRes.ok, true);
-  assert.equal(inv.getCount('Fe'), feBefore + 2);
+  assert.equal(inv.getCount('Fe'), feBefore + 4);
 
   const glassBefore = inv.getCount('SiO2_glass');
+  const rawSandBefore = inv.getCount('SiO2');
   assert.equal(inv.smelt('smelt_glass').ok, true);
   assert.equal(inv.getCount('SiO2_glass'), glassBefore + 2);
+  assert.equal(inv.getCount('SiO2'), rawSandBefore - 2, 'vitrified glass output must not double-count raw SiO2 sand');
 });
 
 test('Cellular fluid flow moves H2O downward and quenches molten magma on contact', () => {
@@ -169,7 +171,7 @@ test('Craft Loop 4: DDA raycast, non-solid torches, cave sky-access grass, water
   const dullEff = inv.evaluateMining('KAlSi3O8');
   assert.ok(dullEff.speedMultiplier < freshEff.speedMultiplier, 'dull pickaxe must mine slower');
   const ironRec = buildSmeltingRecipes().find((r) => r.id === 'smelt_iron');
-  assert.equal(ironRec.equation, 'Fe2O3 + 3/2 C -> 2 Fe + 3/2 CO2');
+  assert.equal(ironRec.equation, '2 Fe2O3 + 3 C -> 4 Fe + 3 CO2');
   const fuelRec = buildSmeltingRecipes().find((r) => r.id === 'refine_fuel');
   assert.equal(fuelRec.isExothermic, false, 'water-splitting hydrocarbon synthesis is endothermic');
 
@@ -191,7 +193,7 @@ test('Craft Loop 4: DDA raycast, non-solid torches, cave sky-access grass, water
   assert.equal(world.getPointLights().some((l) => l.pos[0] === 20.5 && l.pos[1] === 42.7 && l.pos[2] === 20.5), false);
 });
 
-test('Craft Loop 8: torch >16 eviction clears voxel, stoichiometry parity & consumeItem empty guard', () => {
+test('Craft Loop 8-9: torch >16 eviction, valid balanced recipe outputs, vitrified stock & consumeItem guard', () => {
   const world = createVoxelCraftWorld({ seed: 4207 });
   world.placeTorch(1, 45, 1);
   for (let i = 2; i <= 17; i += 1) {
@@ -201,14 +203,28 @@ test('Craft Loop 8: torch >16 eviction clears voxel, stoichiometry parity & cons
   assert.equal(world.getMat(1, 45, 1), 0);
 
   const recipes = buildSmeltingRecipes();
+  const knownKeys = new Set(world.bank.rows.map((r) => r.key));
+  for (const r of recipes) {
+    for (const out of r.outputs) {
+      assert.ok(knownKeys.has(out.key), `recipe ${r.id} outputs unknown material key ${out.key}`);
+    }
+  }
   const naRec = recipes.find((r) => r.id === 'ref_na_h2o');
-  assert.equal(naRec.outputs[0].key, 'NaOH', 'Na+H2O output must be NaOH (not NaCl)');
+  assert.equal(naRec.outputs.length, 0, 'aqueous/gaseous Na+H2O reaction must not invent orphan NaOH stock');
   const feRec = recipes.find((r) => r.id === 'smelt_iron');
-  assert.equal(feRec.inputs.find((x) => x.key === 'Fe2O3').qty, 1);
-  assert.equal(feRec.inputs.find((x) => x.key === 'C').qty, 2);
+  assert.equal(feRec.inputs.find((x) => x.key === 'Fe2O3').qty, 2);
+  assert.equal(feRec.inputs.find((x) => x.key === 'C').qty, 3);
+  assert.equal(feRec.outputs.find((x) => x.key === 'Fe').qty, 4);
   const fuelRec = recipes.find((r) => r.id === 'refine_fuel');
+  assert.equal(fuelRec.inputs.find((x) => x.key === 'C').qty, 8);
+  assert.equal(fuelRec.inputs.find((x) => x.key === 'H2O').qty, 9);
   assert.equal(fuelRec.outputs[0].qty, 1);
 
   const inv = createCraftInventory(world.bank);
   assert.equal(inv.consumeItem('W', 1), false, 'consumeItem must return false on empty stock');
+  const rawSiBefore = inv.getCount('SiO2');
+  const glBefore = inv.getCount('SiO2_glass');
+  inv.addItem('SiO2', 3, { vitrified: true });
+  assert.equal(inv.getCount('SiO2_glass'), glBefore + 3);
+  assert.equal(inv.getCount('SiO2'), rawSiBefore, 'vitrified addItem must not increment raw SiO2 sand');
 });

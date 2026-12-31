@@ -209,3 +209,25 @@ test('ULG-Rash Loop 7: finish-order tie-break, wipeout finish win, s=249 wrap, w
   for (let i = 0; i < 60; i += 1) simCop.step(0.05, { throttle: 1 });
   assert.ok(simCop.cop.speedMs <= 60.5, `cop exceeded fair cap: ${simCop.cop.speedMs}`);
 });
+
+test('ULG-Rash Loop 9: immediate wipeout finish priority & airborne rival attack immunity', () => {
+  const tr = buildRoadTrack('pacific');
+  const sim = createRoadRashSimulation(tr);
+  sim.player.s = tr.lengthM - 5;
+  sim.player.speedMs = 30;
+  sim.player.wipeoutTimer = 1.8; // still mid-wipeout!
+  sim.step(0.05, {});
+  assert.equal(sim.player.finished, true, 'crossing finish line while wiping out must award finish immediately');
+
+  // Airborne rider ignores rival melee attacks
+  const simAir = createRoadRashSimulation(tr);
+  const r = simAir.rivals[0];
+  r.s = simAir.player.s;
+  r.lateral = simAir.player.lateral + 1.0;
+  r.attackCooldown = 0;
+  r.wipeoutTimer = 0;
+  simAir.player.yAir = 2.2;
+  const stamBefore = simAir.player.stamina;
+  simAir.step(0.05, {});
+  assert.equal(simAir.player.stamina, stamBefore, 'airborne player must be immune to ground rival melee swings');
+});

@@ -322,11 +322,15 @@ body.quake-stereo #ulg-hud #map-select,
 body.quake-stereo #ulg-hud .hud-btn-row:not(#xr-btn-slot) { display: none; }
 body.quake-stereo #ulg-hud .hud-body { padding: 6px 8px; gap: 4px; }
 body.quake-stereo #xr-btn-slot { grid-template-columns: 1fr; }
-body.quake-stereo .fb-crosshair { left: 25% !important; }
-body.quake-stereo .fb-crosshair::after {
-  content: '+';
-  position: fixed;
-  left: 50vw;
-  top: 0;
-  transform: translateX(-50%);
+.fb-crosshair-r { display: none; }
+body.quake-stereo .fb-crosshair:not(.fb-crosshair-r) { left: 25% !important; }
+body.quake-stereo .fb-crosshair-r { display: block; left: 75% !important; }
+body.quake-stereo .fb-status-bar {
+  right: auto !important;
+  width: 50vw !important;
+  gap: 14px !important;
+  font-size: 13px !important;
+}
+@media (hover: hover) and (pointer: fine) {
+  body.quake-stereo .ulg-touch-toggle { display: none; }
 }

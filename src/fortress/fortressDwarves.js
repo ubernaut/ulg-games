@@ -135,13 +135,32 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
       d.targetCell = target;
       d.statusText = 'Heading to floodgate lever';
     } else if (action === 'HAUL') {
-      const item = world.looseItems.find((it) => it && it.kind !== 'stored' && (!it.reservedBy || it.reservedBy === d.id));
-      if (item && !d.carrying) {
-        item.reservedBy = d.id;
-        target = [item.x, item.y, item.z];
-        d.path = world.findPath(d.pos, target);
-        d.targetItem = item;
-        d.statusText = `Fetching ${item.matKey}`;
+      // Clear stale reservations whose owner is no longer targeting the item
+      for (const it of world.looseItems) {
+        if (!it?.reservedBy) continue;
+        const owner = dwarves.find((dw) => dw.id === it.reservedBy);
+        if (!owner || owner.targetItem !== it) it.reservedBy = null;
+      }
+      let chosen = null;
+      let chosenPath = [];
+      if (!d.carrying) {
+        for (const it of world.looseItems) {
+          if (!it || it.kind === 'stored' || (it.reservedBy && it.reservedBy !== d.id)) continue;
+          const p = world.findPath(d.pos, [it.x, it.y, it.z]);
+          const dist = Math.hypot(it.x - d.pos[0], it.y - d.pos[1], it.z - d.pos[2]);
+          if (p.length > 0 || dist < 1.5) {
+            chosen = it;
+            chosenPath = p;
+            break;
+          }
+        }
+      }
+      if (chosen) {
+        chosen.reservedBy = d.id;
+        target = [chosen.x, chosen.y, chosen.z];
+        d.path = chosenPath;
+        d.targetItem = chosen;
+        d.statusText = `Fetching ${chosen.matKey}`;
       } else {
         target = d.carrying === 'Fe2O3' ? world.smelterPos : world.stockpilePos;
         d.path = world.findPath(d.pos, target);
@@ -305,11 +324,12 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
         fortressPhysics.stokeSmelter(Math.random() > 0.4 ? 'Fe' : 'Cu');
       } else if (d.currentAction === 'CRAFT') {
         const wsKind = d.role === 'Mason' ? 'mason' : (d.role === 'Woodcutter' ? 'carpenter' : 'forge');
-        const wsMat = wsKind === 'mason' ? 'CaCO3' : (wsKind === 'carpenter' ? 'C10H14O5' : 'Fe');
+        const forgeMat = (world.stockpiles?.ingotsFe || 0) > 0 ? 'Fe' : ((world.stockpiles?.ingotsCu || 0) > 0 ? 'Cu' : 'Fe');
+        const wsMat = wsKind === 'mason' ? 'CaCO3' : (wsKind === 'carpenter' ? 'C10H14O5' : forgeMat);
         const crafted = fortressPhysics.craftAtWorkshop(wsKind, wsMat);
         if (crafted && wsKind === 'forge') {
           d.mood = Math.min(100, d.mood + 12);
-          onLog?.(`[FORGE] ${d.name} forged a Masterwork Steel arm!`);
+          onLog?.(`[FORGE] ${d.name} forged a Masterwork ${wsMat === 'Cu' ? 'Copper' : 'Steel'} arm!`);
         }
       } else if (d.currentAction === 'BREW') {
         fortressPhysics.craftAtWorkshop('brewery', 'Cu');

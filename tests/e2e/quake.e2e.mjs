@@ -150,12 +150,25 @@ test('ULG-Quake Gothic Slipgate Fallback Arena (?fallback=1) renders procedural 
 
   await page.evaluate(() => window.__ULG_QUAKE__.webxr.setStereoPreview(true));
   await page.waitForTimeout(300);
-  const fbXr = await page.evaluate(() => ({
-    mode: window.__ULG_QUAKE__.webxr.getMode(),
-    stereoCls: document.body.classList.contains('quake-stereo')
-  }));
+  const fbXr = await page.evaluate(() => {
+    const chr = document.getElementById('fb-crosshair-r')?.getBoundingClientRect();
+    const bar = document.querySelector('.fb-status-bar')?.getBoundingClientRect();
+    const touchEl = document.querySelector('.ulg-touch-toggle');
+    return {
+      mode: window.__ULG_QUAKE__.webxr.getMode(),
+      stereoCls: document.body.classList.contains('quake-stereo'),
+      crosshairRCenterX: chr ? chr.left + chr.width * 0.5 : -1,
+      expectedRX: window.innerWidth * 0.75,
+      statusBarRight: bar ? bar.right : 9999,
+      halfW: window.innerWidth * 0.5,
+      touchHidden: touchEl ? getComputedStyle(touchEl).display === 'none' : true
+    };
+  });
   expect(fbXr.mode).toBe('stereo-preview');
   expect(fbXr.stereoCls).toBe(true);
+  expect(Math.abs(fbXr.crosshairRCenterX - fbXr.expectedRX)).toBeLessThan(10);
+  expect(fbXr.statusBarRight).toBeLessThanOrEqual(fbXr.halfW + 4);
+  expect(fbXr.touchHidden).toBe(true);
   await page.screenshot({ path: 'test-results/quake-05b-fallback-sbs.png' });
   await page.evaluate(() => {
     window.__ULG_QUAKE__.resetTerrain?.();

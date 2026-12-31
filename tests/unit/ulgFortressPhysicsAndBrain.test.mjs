@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFortressWorld, DESIG_MINE, FW_X, FW_Y, FW_Z } from '../../src/fortress/fortressWorld.js';
 import { createFortressDwarves } from '../../src/fortress/fortressDwarves.js';
+import { createFortressPhysics } from '../../src/fortress/ulgFortressPhysics.js';
 import {
   ALLOWED_DWARF_ACTIONS,
   buildDwarfPrompt,
+  createPeerComputeDwarfBrain,
   parseDwarfDecision,
   sanitizeSpeechText
 } from '../../src/fortress/peercomputeDwarfBrain.js';
@@ -213,4 +215,57 @@ test('Fortress Loop 8: downward aquifer guard, stored item cap <= 32 & HAUL rese
   colony.assignGoalForAction(colony.dwarves[1], 'HAUL');
   assert.ok(colony.dwarves[0].targetItem !== null, 'first dwarf reserves ore item');
   assert.equal(colony.dwarves[1].targetItem, null, 'second dwarf must not claim reserved ore item');
+});
+
+test('Fortress Loop 9: magma intake never duplicates, item cap <=96, smelter/workshop gates, unreachable HAUL & post-dispose brain', async () => {
+  const w = createFortressWorld({ seed: 9001 });
+  w.toggleFloodgate();
+  // Clear water neighbors around (12,10,18) so magma isn't quenched before hitting the intake drain guard
+  for (const [dx, dy, dz] of [[-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1], [0, 1, 0], [0, -1, 0]]) {
+    w.setVoxel(12 + dx, 10 + dy, 18 + dz, 0, 293.15);
+  }
+  w.setVoxel(12, 10, 18, w.ids.basalt, 1740.0);
+  w.stepFortressFluids(null, { maxUpdates: 80 });
+  assert.notEqual(w.getMat(12, 10, 18), w.ids.basalt, 'molten magma at aquifer intake must drain instead of duplicating');
+  assert.equal(w.getMat(12, 9, 18), w.ids.basalt, 'molten magma should move down into (12,9,18)');
+
+  // Non-stored looseItems cap at <= 96
+  w.looseItems.length = 0;
+  for (let i = 0; i < 120; i += 1) w.addLooseItem(20, 10, 20, 'Fe2O3', 'ore');
+  assert.ok(w.looseItems.length <= 96, `looseItems exceeded cap 96: ${w.looseItems.length}`);
+
+  // Smelter & workshop gates
+  const noopShared = {
+    uploadSolidOccupancy: () => {},
+    updateSolidCell: () => {},
+    spawnMpmCluster: () => {},
+    injectBlastAndThermal: () => {},
+    step: () => {},
+    getTelemetry: () => ({}),
+    dispose: () => {}
+  };
+  const fp = createFortressPhysics(null, w, { physicsOverride: noopShared });
+  const coalBefore = w.stockpiles.coal;
+  assert.equal(fp.stokeSmelter('Ti'), false, 'unknown ore key must be rejected without burning coal');
+  assert.equal(w.stockpiles.coal, coalBefore);
+  assert.equal(fp.stokeSmelter('Au'), true, 'gold ore smelts cleanly');
+  assert.equal(w.stockpiles.ingotsAu, 1, 'smelting Au increments ingotsAu stockpile');
+  assert.equal(fp.craftAtWorkshop('nonexistent', 'Fe'), false, 'unknown workshop kind must return false');
+
+  // Unreachable HAUL item must not be permanently reserved
+  w.looseItems.length = 0;
+  w.addLooseItem(1, 22, 1, 'Fe2O3', 'ore');
+  w.setVoxel(1, 22, 1, w.ids.granite, 293.15);
+  const colony = createFortressDwarves(w, fp, { enqueueRequest: () => Promise.resolve(null), assignGoalPlan: () => {}, runConversation: () => Promise.resolve(null) });
+  const origFindPath = w.findPath;
+  w.findPath = () => [];
+  colony.assignGoalForAction(colony.dwarves[0], 'HAUL');
+  w.findPath = origFindPath;
+  assert.equal(w.looseItems[0].reservedBy || null, null, 'unreachable item must not stay reserved');
+
+  // Brain post-dispose calls resolve null immediately instead of hanging
+  const brain = createPeerComputeDwarfBrain();
+  await brain.dispose();
+  assert.equal(await brain.enqueueRequest({ dwarf: colony.dwarves[0], perception: {} }), null);
+  assert.equal(await brain.runConversation({ speaker: colony.dwarves[0], listener: colony.dwarves[1], topic: 'test' }), null);
 });

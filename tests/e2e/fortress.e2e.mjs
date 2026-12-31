@@ -101,11 +101,13 @@ test('ULG-Fortress M4 runs full PeerCompute Agent OS, dwarf conversations, flood
   await page.waitForTimeout(500);
   const xrFort = await page.evaluate(() => {
     const rightEl = document.querySelector('.fort-right');
+    const touchEl = document.querySelector('.ulg-touch-toggle');
     return {
       mode: window.__ULG_FORTRESS__.webxr.getMode(),
       stereo: window.__ULG_FORTRESS__.webxr.isStereoActive(),
       stereoCls: document.body.classList.contains('fortress-stereo'),
       rightHidden: rightEl ? getComputedStyle(rightEl).display === 'none' : false,
+      touchHidden: touchEl ? getComputedStyle(touchEl).display === 'none' : true,
       uncapturedErrors: window.__ULG_FORTRESS__.uncapturedErrors
     };
   });
@@ -113,6 +115,7 @@ test('ULG-Fortress M4 runs full PeerCompute Agent OS, dwarf conversations, flood
   expect(xrFort.stereo).toBe(true);
   expect(xrFort.stereoCls).toBe(true);
   expect(xrFort.rightHidden).toBe(true);
+  expect(xrFort.touchHidden).toBe(true);
   expect(xrFort.uncapturedErrors).toEqual([]);
   await page.screenshot({ path: 'test-results/fortress-05-sbs-stereo.png' });
   await page.evaluate(() => window.__ULG_FORTRESS__.webxr.setStereoPreview(false));

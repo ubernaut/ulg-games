@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0",
+  "justifications": [
+    {
+      "path": "src/quake/engine/gl_rsurf.js",
+      "status": "accepted",
+      "task_id": "ulg-games-xr-10loop",
+      "reason": "Legacy upstream three-quake BSP surface renderer preserved for strict behavioral compatibility and co-location of Quake texture chains, lightmaps, and Sobel normal PBR hooks.",
+      "mitigation": "Isolate ULG2 PBR and destruction hooks behind the src/quake/ulgQuakeDestruction.js module boundary and extract shared surface helpers incrementally."
+    },
+    {
+      "path": "src/quake/engine/gl_model.js",
+      "status": "accepted",
+      "task_id": "ulg-games-xr-10loop",
+      "reason": "Legacy upstream three-quake BSP/alias model loader preserved for strict format compatibility and co-location of MDL, SPR, and BSP binary parsing logic.",
+      "mitigation": "Keep ULG2 material mapping and physics occupancy behind the src/quake/ulgQuakeMaterials.js module boundary and extract model parsers separately if modified."
+    },
+    {
+      "path": "src/quake/engine/menu.js",
+      "status": "accepted",
+      "task_id": "ulg-games-xr-10loop",
+      "reason": "Legacy upstream three-quake menu UI state machine preserved for strict classic Quake menu compatibility and co-location of console/bind screens.",
+      "mitigation": "Keep new HUD, WebXR, and ULG2 controls inside the external src/quake/main.js module boundary and avoid growing the legacy menu module."
+    }
+  ]
+}

@@ -74,12 +74,18 @@ test('ULG-Craft M3 multi-biome PBR world, collapse, metallurgy, Na+H2O, thermite
   await page.waitForTimeout(450);
   const xrCraft = await page.evaluate(() => {
     const hb = document.getElementById('hotbar')?.getBoundingClientRect();
+    const mb = document.getElementById('mine-bar');
+    const div = document.getElementById('craft-sbs-divider')?.getBoundingClientRect();
+    const touchEl = document.querySelector('.ulg-touch-toggle');
     return {
       mode: window.__ULG_CRAFT__.webxr.getMode(),
       stereo: window.__ULG_CRAFT__.webxr.isStereoActive(),
       stereoCls: document.body.classList.contains('craft-stereo'),
       hotbarRight: hb ? hb.right : 9999,
       halfW: window.innerWidth * 0.5,
+      mineBarLeftPct: mb ? getComputedStyle(mb).left : '',
+      dividerX: div ? div.left : -1,
+      touchHidden: touchEl ? getComputedStyle(touchEl).display === 'none' : true,
       uncapturedErrors: window.__ULG_CRAFT__.uncapturedErrors
     };
   });
@@ -87,9 +93,19 @@ test('ULG-Craft M3 multi-biome PBR world, collapse, metallurgy, Na+H2O, thermite
   expect(xrCraft.stereo).toBe(true);
   expect(xrCraft.stereoCls).toBe(true);
   expect(xrCraft.hotbarRight).toBeLessThanOrEqual(xrCraft.halfW + 4);
+  expect(xrCraft.touchHidden).toBe(true);
   expect(xrCraft.uncapturedErrors).toEqual([]);
   await page.screenshot({ path: 'test-results/voxelcraft-05-sbs-stereo.png' });
   await page.evaluate(() => window.__ULG_CRAFT__.webxr.setStereoPreview(false));
+
+  // Verify clicking a HUD button does NOT lock out keyboard movement
+  const posBeforeMove = await page.evaluate(() => window.__ULG_CRAFT__.getPlayerPos());
+  await page.click('#btn-heatmap');
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(350);
+  await page.keyboard.up('KeyW');
+  const posAfterMove = await page.evaluate(() => window.__ULG_CRAFT__.getPlayerPos());
+  expect(Math.hypot(posAfterMove[0] - posBeforeMove[0], posAfterMove[2] - posBeforeMove[2])).toBeGreaterThan(0.2);
 
   const mutedOn = await page.evaluate(() => window.__ULG_CRAFT__.toggleAudio());
   const mutedOff = await page.evaluate(() => window.__ULG_CRAFT__.toggleAudio());

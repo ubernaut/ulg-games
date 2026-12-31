@@ -151,6 +151,10 @@ export function createVoxelRenderer(device, format, world, physics) {
   });
   const pickBufL = makePickBufs('L');
   const pickBufR = makePickBufs('R');
+  const pickVertsStaging = new Float32Array(128 * SOLID_VERTEX_FLOATS);
+  const pickIdxStaging = new Uint32Array(192);
+  const pickVertsScratch = [];
+  const pickIdxScratch = [];
 
   function buildPickaxeMesh(bufs, camPos, right, up, f, ox, oy, oz, woodIdx, headIdx, collarIdx, swing) {
     // Diagonal cant around view forward axis + downward swing pitch for iconic FPS readability
@@ -166,19 +170,21 @@ export function createVoxelRenderer(device, format, world, physics) {
       camPos[1] + right[1] * ox + up[1] * oy + f[1] * oz,
       camPos[2] + right[2] * ox + up[2] * oy + f[2] * oz
     ];
-    const pVerts = [];
-    const pIdx = [];
+    pickVertsScratch.length = 0;
+    pickIdxScratch.length = 0;
     // Handle, dark iron/coal collar, main pick bar, and twin downward pick tips
-    pushRotatedCamBox(pVerts, pIdx, anchor, pr, pu, pf, 0, -0.02, 0, 0.032, 0.28, 0.032, woodIdx);
-    pushRotatedCamBox(pVerts, pIdx, anchor, pr, pu, pf, 0, 0.115, 0, 0.056, 0.044, 0.052, collarIdx);
-    pushRotatedCamBox(pVerts, pIdx, anchor, pr, pu, pf, 0, 0.132, 0.008, 0.26, 0.046, 0.046, headIdx);
-    pushRotatedCamBox(pVerts, pIdx, anchor, pr, pu, pf, -0.118, 0.102, 0.012, 0.044, 0.068, 0.042, headIdx);
-    pushRotatedCamBox(pVerts, pIdx, anchor, pr, pu, pf, 0.118, 0.102, 0.012, 0.044, 0.068, 0.042, headIdx);
-    const pv = new Float32Array(pVerts);
-    const pi = new Uint32Array(pIdx);
-    device.queue.writeBuffer(bufs.vb, 0, pv);
-    device.queue.writeBuffer(bufs.ib, 0, pi);
-    return { vertexBuf: bufs.vb, indexBuf: bufs.ib, indexCount: pi.length, indexFormat: 'uint32' };
+    pushRotatedCamBox(pickVertsScratch, pickIdxScratch, anchor, pr, pu, pf, 0, -0.02, 0, 0.032, 0.28, 0.032, woodIdx);
+    pushRotatedCamBox(pickVertsScratch, pickIdxScratch, anchor, pr, pu, pf, 0, 0.115, 0, 0.056, 0.044, 0.052, collarIdx);
+    pushRotatedCamBox(pickVertsScratch, pickIdxScratch, anchor, pr, pu, pf, 0, 0.132, 0.008, 0.26, 0.046, 0.046, headIdx);
+    pushRotatedCamBox(pickVertsScratch, pickIdxScratch, anchor, pr, pu, pf, -0.118, 0.102, 0.012, 0.044, 0.068, 0.042, headIdx);
+    pushRotatedCamBox(pickVertsScratch, pickIdxScratch, anchor, pr, pu, pf, 0.118, 0.102, 0.012, 0.044, 0.068, 0.042, headIdx);
+    const vCount = pickVertsScratch.length;
+    const iCount = pickIdxScratch.length;
+    for (let i = 0; i < vCount; i += 1) pickVertsStaging[i] = pickVertsScratch[i];
+    for (let i = 0; i < iCount; i += 1) pickIdxStaging[i] = pickIdxScratch[i];
+    device.queue.writeBuffer(bufs.vb, 0, pickVertsStaging, 0, vCount);
+    device.queue.writeBuffer(bufs.ib, 0, pickIdxStaging, 0, iCount);
+    return { vertexBuf: bufs.vb, indexBuf: bufs.ib, indexCount: iCount, indexFormat: 'uint32' };
   }
 
   let timeOfDay = 0.34; // Bright late-morning angle casting crisp shadows across furnace & arch
@@ -259,7 +265,7 @@ export function createVoxelRenderer(device, format, world, physics) {
     const woodIdx = world.ids.wood - 1;
     const headIdx = world.bank.getMaterialInfo(equippedPickKey).index;
     const collarIdx = (world.ids.coal ? world.ids.coal - 1 : woodIdx);
-    const baseOx = Math.min(0.24, 0.21 * viewAspect) - swing * 0.14;
+    const baseOx = Math.min(0.22, 0.165 * viewAspect) - swing * 0.12;
     const baseOy = -0.14 - swing * 0.10 + Math.sin(timeS * 2.1) * 0.005;
     const baseOz = 0.54 - swing * 0.10;
 
@@ -292,8 +298,9 @@ export function createVoxelRenderer(device, format, world, physics) {
       const rTgt = [poses.rightEye[0] + poses.forward[0] * 10, poses.rightEye[1] + poses.forward[1] * 10, poses.rightEye[2] + poses.forward[2] * 10];
       const lVP = mat4Mul(projS, mat4LookAt(poses.leftEye, lTgt, poses.up));
       const rVP = mat4Mul(projS, mat4LookAt(poses.rightEye, rTgt, poses.up));
-      const pickL = buildPickaxeMesh(pickBufL, poses.leftEye, poses.right, poses.up, poses.forward, baseOx + 0.015, baseOy, baseOz, woodIdx, headIdx, collarIdx, swing);
-      const pickR = buildPickaxeMesh(pickBufR, poses.rightEye, poses.right, poses.up, poses.forward, baseOx - 0.015, baseOy, baseOz, woodIdx, headIdx, collarIdx, swing);
+      const conv = poses.ipdM * 0.235;
+      const pickL = buildPickaxeMesh(pickBufL, poses.leftEye, poses.right, poses.up, poses.forward, baseOx + conv, baseOy, baseOz, woodIdx, headIdx, collarIdx, swing);
+      const pickR = buildPickaxeMesh(pickBufR, poses.rightEye, poses.right, poses.up, poses.forward, baseOx - conv, baseOy, baseOz, woodIdx, headIdx, collarIdx, swing);
       pbr.renderStereoFrame({
         colorView,
         width,

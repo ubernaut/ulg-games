@@ -8,8 +8,8 @@
 import { createUlgGamePhysicsWorld } from '../shared/ulgPhysicsBridge.js';
 import { FW_X, FW_Y, FW_Z } from './fortressWorld.js';
 
-export function createFortressPhysics(device, world) {
-  const physics = createUlgGamePhysicsWorld(device, {
+export function createFortressPhysics(device, world, { physicsOverride = null } = {}) {
+  const physics = physicsOverride || createUlgGamePhysicsWorld(device, {
     label: 'ulg-fortress-physics',
     materialBank: world.bank,
     domainMinM: [0, 0, 0],
@@ -149,6 +149,7 @@ export function createFortressPhysics(device, world) {
 
   function stokeSmelter(oreMatKey = 'Fe', { force = false } = {}) {
     if (!force) {
+      if (!['Fe', 'Cu', 'Au'].includes(oreMatKey)) return false;
       if ((world.stockpiles?.coal || 0) <= 0) return false;
       if (oreMatKey === 'Fe' && (world.stockpiles?.oreFe || 0) <= 0) return false;
       if (oreMatKey === 'Cu' && (world.stockpiles?.oreCu || 0) <= 0) return false;
@@ -174,8 +175,9 @@ export function createFortressPhysics(device, world) {
     } else if (oreMatKey === 'Cu') {
       if (world.stockpiles?.oreCu > 0) world.addStockpile('oreCu', -1);
       world.addStockpile?.('ingotsCu', 1);
-    } else if (oreMatKey === 'Au' && world.stockpiles?.oreAu > 0) {
-      world.addStockpile('oreAu', -1);
+    } else if (oreMatKey === 'Au') {
+      if (world.stockpiles?.oreAu > 0) world.addStockpile('oreAu', -1);
+      world.addStockpile?.('ingotsAu', 1);
     }
     world.addLooseItem(sx - 1.2, sy, sz + 1.0, oreMatKey, 'ingot');
     smeltedIngots += 1;
@@ -184,6 +186,8 @@ export function createFortressPhysics(device, world) {
   }
 
   function craftAtWorkshop(kind = 'forge', matKey = 'Fe', { force = false } = {}) {
+    const ws = world.workshops.find((w) => w.kind === kind);
+    if (!ws) return false;
     if (!force) {
       if (kind === 'brewery' && (world.stockpiles?.wood || 0) <= 0) return false;
       if (kind === 'forge') {
@@ -193,7 +197,6 @@ export function createFortressPhysics(device, world) {
       if (kind === 'mason' && (world.stockpiles?.stone || 0) <= 0) return false;
       if (kind === 'carpenter' && (world.stockpiles?.wood || 0) <= 0) return false;
     }
-    const ws = world.workshops.find((w) => w.kind === kind) || world.workshops[1];
     const [wx, wy, wz] = ws.pos;
     if (kind === 'brewery') {
       if (world.stockpiles?.wood > 0) world.addStockpile('wood', -1);

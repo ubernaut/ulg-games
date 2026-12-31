@@ -12,12 +12,12 @@ one task in that task's `Acceptance checks` section.
 - ICC executable verification gates (`architecture-verify`, `test-execution-oracle`, `completion-oracle --target ulg-games-suite`, `production-audit`, `guard-diff`, `gate-semantics-audit`, `find-stubbed-prod-paths`) and a read-only adversarial subagent audit run after each loop deploy.
 - External repositories (`/home/cos/projects/ulg`, `/home/cos/projects/peercompute`) and user-owned `plan/plan.md` remain unmodified.
 
-## Latest baseline run (2026-12-31, Loop 8)
+## Latest baseline run (2026-12-31, Loop 9)
 
-- `npm test`: **39/39 passed** (`1174 ms`, adds Craft `placeBlock` consume/anti-trap & `preserveCrucible` & torch-eviction tests, plus Fortress `HAUL` reservation, `looseItems` cap, workshop input gates, aquifer downward flow, quote-strip JSON recovery & `dispose()` queue-drain tests).
-- `npm run build`: **passed** (`vite v8.4.6`, `671 ms`).
-- `npm run test:e2e`: **10/10 passed** (`1.9m`, `0` errors; zero WebGPU validation errors on Pass 5 `viewmodelMeshes`; Craft + Fortress specs re-verified after Loop 8 stereo CSS polish in `34.4s`).
-- `npm run test:videocap`: **4/4 passed** (`59.2s`, `0` errors; all 4 Loop 8 WebMs + re-verified Craft/Fortress stereo SBS PNGs visually reviewed via `read_file`).
+- `npm test`: **42/42 passed** (`734 ms`, adds magma intake drain guard, `looseItems <= 96`, `stokeSmelter`/`craftAtWorkshop` strict gates, unreachable `HAUL` release, post-`dispose()` null brain, balanced Craft stoichiometry & zero orphan outputs, vitrified `SiO2_glass` non-double-count, `computeStereoEyePoses` clamping & `null`/`''`, immediate wipeout finish priority, and airborne rival attack immunity).
+- `npm run build`: **passed** (`vite v8.4.6`, `471 ms`).
+- `npm run test:e2e`: **10/10 passed** (`0` errors; `9/10` initial run + `roadrash.e2e.mjs` `1/1` in `8.3s` after garage HUD settle fix; verifies Craft HUD-button + WASD movement, desktop-stereo `.ulg-touch-toggle` hidden across all 4 games, Quake `#fb-crosshair-r` at `75%` + left-eye `.fb-status-bar`, Road Rash `.em-scale-bar.preset-uv` + garage pause).
+- `npm run test:videocap`: **4/4 passed** (`59.1s`, `0` errors; all 4 Loop 9 WebMs + 5 key PNGs visually reviewed via `read_file`).
 
 ## Special environments or fixtures
 

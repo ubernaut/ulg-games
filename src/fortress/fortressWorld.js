@@ -210,6 +210,11 @@ export function createFortressWorld({ seed = 9001 } = {}) {
         looseItems.splice(firstStoredIdx, 1);
       }
     }
+    if (looseItems.length >= 96) {
+      let evictIdx = looseItems.findIndex((it) => it && it.kind === 'stored');
+      if (evictIdx < 0) evictIdx = looseItems.findIndex((it) => it && !it.reservedBy);
+      if (evictIdx >= 0) looseItems.splice(evictIdx, 1);
+    }
     looseItems.push({ id: nextItemId++, x, y, z, matKey, kind });
   }
 
@@ -407,7 +412,7 @@ export function createFortressWorld({ seed = 9001 } = {}) {
 
       if (y > 1 && getMat(x, y - 1, z) === 0) {
         setVoxel(x, y - 1, z, m, isMagma ? Math.max(basaltMelt + 20, t - 10) : 288.0);
-        const isAquiferIntake = (x === 12 && y === 10 && z === 18 && floodgateOpen);
+        const isAquiferIntake = (isWater && x === 12 && y === 10 && z === 18 && floodgateOpen);
         if (!isAquiferIntake) setVoxel(x, y, z, 0, 293.15);
         flowEvents += 1;
         onEvent?.({ type: 'flow', x, y: y - 1, z, prevX: x, prevY: y, prevZ: z, isMagma });
@@ -418,7 +423,7 @@ export function createFortressWorld({ seed = 9001 } = {}) {
           const nx = x + dx, nz = z + dz;
           if (!inBounds(nx, y, nz) || getMat(nx, y, nz) !== 0) continue;
           setVoxel(nx, y, nz, m, isMagma ? Math.max(basaltMelt + 10, t - 16) : 288.0);
-          const isAquiferIntake = (x === 12 && y === 10 && z === 18 && floodgateOpen);
+          const isAquiferIntake = (isWater && x === 12 && y === 10 && z === 18 && floodgateOpen);
           if (!isAquiferIntake) setVoxel(x, y, z, 0, 293.15);
           flowEvents += 1;
           onEvent?.({ type: 'flow', x: nx, y, z: nz, prevX: x, prevY: y, prevZ: z, isMagma });
@@ -621,6 +626,7 @@ export function createFortressWorld({ seed = 9001 } = {}) {
     coal: 6,
     ingotsFe: 2,
     ingotsCu: 1,
+    ingotsAu: 0,
     aleBarrels: 4,
     forgedArms: 1
   };

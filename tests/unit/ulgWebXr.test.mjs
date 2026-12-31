@@ -356,3 +356,14 @@ test('pollInput retains largest-magnitude axis across multiple same-hand sources
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
   }
 });
+
+test('computeStereoEyePoses clamps ipdM <= 0.25 and rejects null/empty string as default (Loop 9)', () => {
+  const clamped = computeStereoEyePoses([0, 1.6, 0], [0, 0, -1], [0, 1, 0], 4.2);
+  assert.equal(clamped.ipdM, 0.25);
+  const fromNull = computeStereoEyePoses([0, 1.6, 0], [0, 0, -1], [0, 1, 0], null);
+  assert.equal(fromNull.ipdM, DEFAULT_IPD_M);
+  const fromEmpty = computeStereoEyePoses([0, 1.6, 0], [0, 0, -1], [0, 1, 0], '');
+  assert.equal(fromEmpty.ipdM, DEFAULT_IPD_M);
+  const fromZero = computeStereoEyePoses([0, 1.6, 0], [0, 0, -1], [0, 1, 0], 0);
+  assert.equal(fromZero.ipdM, 0);
+});

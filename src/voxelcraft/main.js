@@ -269,7 +269,7 @@ async function main() {
     };
 
     const triggerThermiteDemo = () => {
-      const rxn = physics.triggerThermiteReaction(51, 22, 51);
+      const rxn = physics.triggerThermiteReaction(51, 22, 51, { preserveCrucible: true });
       audio.playReaction('thermite');
       renderHotbar();
       return { ...rxn, stats: physics.getStats() };
@@ -323,6 +323,7 @@ async function main() {
     };
     state.getInventory = () => physics.inventory.getSummary();
     state.getBiome = () => world.getBiomeAt(Math.floor(controller.state.pos[0]), Math.floor(controller.state.pos[2]));
+    state.getPlayerPos = () => [...controller.state.pos];
 
     let swingTimer = 0;
     const placeTorchAhead = () => {
@@ -416,9 +417,14 @@ async function main() {
       ]
     });
 
-    const isFormEl = (el) => el && ['SELECT', 'INPUT', 'TEXTAREA', 'BUTTON'].includes(el.tagName);
+    document.querySelectorAll('.hud-btn').forEach((btn) => {
+      btn.addEventListener('click', () => btn.blur());
+    });
+
+    const isFormEl = (el) => el && ['SELECT', 'INPUT', 'TEXTAREA'].includes(el.tagName);
     window.addEventListener('keydown', (e) => {
       if (isFormEl(e.target) || isFormEl(document.activeElement)) return;
+      if ((e.code === 'Space' || e.code === 'Enter') && (e.target?.tagName === 'BUTTON' || document.activeElement?.tagName === 'BUTTON')) return;
       if (e.code === 'KeyH') cycleHeatmap();
       if (e.code === 'KeyV') cycleVisor();
       if (e.code === 'KeyN') cycleSun();
@@ -625,13 +631,18 @@ async function main() {
 
       requestAnimationFrame(frame);
     };
-    window.addEventListener('beforeunload', () => {
+    let cleanedUp = false;
+    const cleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
       xrManager?.dispose?.();
       controller?.dispose?.();
       renderer?.dispose?.();
       physics?.dispose?.();
       audio?.dispose?.();
-    });
+    };
+    window.addEventListener('pagehide', cleanup);
+    window.addEventListener('beforeunload', cleanup);
     requestAnimationFrame(frame);
   } catch (err) {
     revealHud();

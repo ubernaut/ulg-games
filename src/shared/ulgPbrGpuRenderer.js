@@ -1236,6 +1236,8 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
 
   let depthTex = null;
   let depthView = null;
+  let viewmodelDepthTex = null;
+  let viewmodelDepthView = null;
   let sceneColorTex = null;
   let sceneColorView = null;
   let rtW = 0;
@@ -1248,8 +1250,9 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
   function ensureRenderTargets(w, h) {
     const iw = Math.max(1, w | 0);
     const ih = Math.max(1, h | 0);
-    if (depthTex && rtW === iw && rtH === ih && (transparentCanvas || sceneColorTex)) return;
+    if (depthTex && viewmodelDepthTex && rtW === iw && rtH === ih && (transparentCanvas || sceneColorTex)) return;
     try { depthTex?.destroy?.(); } catch {}
+    try { viewmodelDepthTex?.destroy?.(); } catch {}
     try { sceneColorTex?.destroy?.(); } catch {}
     rtW = iw;
     rtH = ih;
@@ -1260,6 +1263,13 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
     });
     depthView = depthTex.createView();
+    viewmodelDepthTex = device.createTexture({
+      label: `${label}-vm-depth`,
+      size: [iw, ih],
+      format: 'depth24plus',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT
+    });
+    viewmodelDepthView = viewmodelDepthTex.createView();
     volBgA = device.createBindGroup({
       layout: volBgl,
       entries: [
@@ -1358,26 +1368,30 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     ensureRenderTargets(w, h);
     if (emSensorPreset !== null) setEmSensorPreset(emSensorPreset);
     const emVec = packEmSensorUniformVec4(curEmState);
-    const validVp = Boolean(
-      viewport &&
-      (Array.isArray(viewport) || ArrayBuffer.isView(viewport)) &&
-      viewport.length === 4 &&
-      Number.isFinite(viewport[0]) &&
-      Number.isFinite(viewport[1]) &&
-      Number.isFinite(viewport[2]) &&
-      Number.isFinite(viewport[3])
-    );
     let vx = 0, vy = 0, vw = w, vh = h;
     let useVp = false;
-    if (validVp) {
-      const x0 = Math.max(0, Math.floor(viewport[0]));
-      const y0 = Math.max(0, Math.floor(viewport[1]));
-      const x1 = Math.min(w, Math.floor(viewport[0] + viewport[2]));
-      const y1 = Math.min(h, Math.floor(viewport[1] + viewport[3]));
-      if (x1 > x0 && y1 > y0) {
-        vx = x0; vy = y0; vw = x1 - x0; vh = y1 - y0;
-        useVp = true;
+    if (viewport !== null && viewport !== undefined) {
+      const isSupportedSeq = Array.isArray(viewport) || (
+        ArrayBuffer.isView(viewport) &&
+        !(viewport instanceof BigInt64Array) &&
+        !(viewport instanceof BigUint64Array) &&
+        !(viewport instanceof DataView)
+      );
+      if (!isSupportedSeq || viewport.length !== 4) return;
+      const r0 = Number(viewport[0]);
+      const r1 = Number(viewport[1]);
+      const r2 = Number(viewport[2]);
+      const r3 = Number(viewport[3]);
+      if (!Number.isFinite(r0) || !Number.isFinite(r1) || !Number.isFinite(r2) || !Number.isFinite(r3) || r2 <= 0 || r3 <= 0) {
+        return;
       }
+      const x0 = Math.max(0, Math.floor(r0));
+      const y0 = Math.max(0, Math.floor(r1));
+      const x1 = Math.min(w, Math.floor(r0 + r2));
+      const y1 = Math.min(h, Math.floor(r1 + r3));
+      if (x1 <= x0 || y1 <= y0) return;
+      vx = x0; vy = y0; vw = x1 - x0; vh = y1 - y0;
+      useVp = true;
     }
     const dynOff = (uniformSlot & 1) * EYE_UNIFORM_STRIDE;
 
@@ -1577,12 +1591,12 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
       vPass.end();
     }
 
-    // Pass 5: Dedicated depth-cleared viewmodel pass (excluded from world shadow map & wall clipping)
-    if (viewmodelMeshes.length > 0) {
+    // Pass 5: Dedicated depth-cleared viewmodel pass (isolated depth target preserves scene depth across multi-viewport passes)
+    if (viewmodelMeshes.length > 0 && viewmodelDepthView) {
       const vmPass = enc.beginRenderPass({
         colorAttachments: [{ view: colorView, loadOp: 'load', storeOp: 'store' }],
         depthStencilAttachment: {
-          view: depthView,
+          view: viewmodelDepthView,
           depthLoadOp: 'clear',
           depthStoreOp: 'store',
           depthClearValue: 1.0
@@ -1673,9 +1687,12 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     disposed = true;
     try { frameBuf.destroy(); } catch {}
     try { depthTex?.destroy?.(); } catch {}
+    try { viewmodelDepthTex?.destroy?.(); } catch {}
     try { sceneColorTex?.destroy?.(); } catch {}
     depthTex = null;
     depthView = null;
+    viewmodelDepthTex = null;
+    viewmodelDepthView = null;
     sceneColorTex = null;
     sceneColorView = null;
     volBgA = null;

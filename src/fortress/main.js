@@ -397,8 +397,11 @@ async function main() {
       void brain.loadLocalModel(e.target.value, colony.dwarves);
     });
 
+    const btnSpeed = document.getElementById('btn-speed');
     window.addEventListener('keydown', (e) => {
-      if (document.activeElement === overseerInput) return;
+      const activeTag = document.activeElement?.tagName;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag)) return;
+      if (e.code === 'Space' && activeTag === 'BUTTON') return;
       keys.add(e.code);
       if (e.key === ',' || e.key === '<') setActiveZ(state.activeZ - 1);
       if (e.key === '.' || e.key === '>') setActiveZ(state.activeZ + 1);
@@ -406,6 +409,7 @@ async function main() {
       if (e.code === 'Space') {
         e.preventDefault();
         state.speed = state.speed ? 0 : 1;
+        if (btnSpeed) btnSpeed.textContent = state.speed === 0 ? 'Speed: Pause' : `Speed: ${state.speed}x`;
         pushLog(`[TIME] Simulation ${state.speed ? 'RESUMED' : 'PAUSED'}.`);
       }
     });
@@ -515,7 +519,7 @@ async function main() {
             }
             if (!shifted) break;
           }
-          // Clamp then run bottom-up pass so huddled bottom bubbles never pile on one row
+          // Clamp, run bottom-up separation, then top-down sweep dropping overflow past bottom bound
           for (const it of items) {
             it.y = Math.min(vh - 36, Math.max(28, it.y));
           }
@@ -527,10 +531,19 @@ async function main() {
               }
             }
           }
+          const visibleItems = [];
+          for (let i = 0; i < items.length; i += 1) {
+            let y = Math.max(28, items[i].y);
+            for (let j = 0; j < visibleItems.length; j += 1) {
+              if (Math.abs(items[i].x - visibleItems[j].x) < 154 && y < visibleItems[j].y + 26) {
+                y = visibleItems[j].y + 26;
+              }
+            }
+            if (y <= vh - 36) visibleItems.push({ ...items[i], y });
+          }
           let html = '';
-          for (const it of items) {
-            const clampedY = Math.min(vh - 36, Math.max(28, it.y));
-            html += `<div class="dwarf-tag${it.speaking ? ' speaking' : ''}" style="left:${it.x.toFixed(1)}px;top:${clampedY.toFixed(1)}px">${escapeHtml(it.text)}</div>`;
+          for (const it of visibleItems) {
+            html += `<div class="dwarf-tag${it.speaking ? ' speaking' : ''}" style="left:${it.x.toFixed(1)}px;top:${it.y.toFixed(1)}px">${escapeHtml(it.text)}</div>`;
           }
           labelsEl.innerHTML = html;
         }
@@ -572,13 +585,18 @@ async function main() {
 
       requestAnimationFrame(frame);
     };
-    window.addEventListener('blur', () => keys.clear());
-    window.addEventListener('beforeunload', () => {
+    let cleanedUp = false;
+    const cleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
       xrManager?.dispose?.();
       renderer?.dispose?.();
       fortPhys?.dispose?.();
       void brain?.dispose?.();
-    });
+    };
+    window.addEventListener('blur', () => keys.clear());
+    window.addEventListener('pagehide', cleanup);
+    window.addEventListener('beforeunload', cleanup);
     requestAnimationFrame(frame);
   } catch (err) {
     console.error('[ulg-fortress] Fatal:', err);

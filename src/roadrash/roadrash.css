@@ -62,15 +62,20 @@ body.rash-stereo .rash-hud .hud-body { padding: 6px 8px; gap: 4px; }
 body.rash-stereo .rash-dash {
   left: 25%;
   width: min(410px, 47vw);
-  grid-template-columns: 78px 114px 104px 82px;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.35fr) minmax(0, 1.25fr) minmax(0, 0.95fr);
   gap: 4px;
   padding: 5px 6px;
   bottom: 6px;
 }
-body.rash-stereo .dash-cell { padding: 2px 4px; }
+body.rash-stereo .dash-cell { padding: 2px 4px; min-width: 0; overflow: hidden; }
 body.rash-stereo .dash-v { font-size: 13.5px; white-space: nowrap; }
 body.rash-stereo .dash-weapon { font-size: 11px; white-space: nowrap; }
 body.rash-stereo .dash-speed-num span { font-size: 18px; }
+body.rash-stereo .rash-banner,
+body.rash-stereo .hydroplane-badge { left: 25%; }
+@media (hover: hover) and (pointer: fine) {
+  body.rash-stereo .ulg-touch-toggle { display: none; }
+}
 
 .em-scale {
   position: fixed;
@@ -100,6 +105,15 @@ body.rash-stereo .dash-speed-num span { font-size: 18px; }
   height: 82px;
   border-radius: 3px;
   background: linear-gradient(180deg, #fffacd 0%, #ff700f 36%, #941a85 68%, #1c2461 90%, #060924 100%);
+}
+.em-scale-bar.preset-uv {
+  background: linear-gradient(180deg, #e0f2fe 0%, #38bdf8 35%, #8b5cf6 70%, #1e1b4b 100%);
+}
+.em-scale-bar.preset-xray {
+  background: linear-gradient(180deg, #f8fafc 0%, #cbd5e1 40%, #475569 75%, #020617 100%);
+}
+.em-scale-bar.preset-radio {
+  background: linear-gradient(180deg, #fde047 0%, #4ade80 42%, #059669 75%, #022c22 100%);
 }
 .em-scale-ticks {
   display: flex;

@@ -112,6 +112,7 @@ async function main() {
   let renderer3d = null;
   let xrManager = null;
   let preXrCameraMode = 'chase';
+  let prevXrMode = 'flat';
   let hudRevealed = false;
   let autoNitroTimer = 0;
   let touchSteer = 0;
@@ -135,8 +136,9 @@ async function main() {
         `<div><div><strong>${u.label}</strong></div><div class="garage-meta">${u.meta}</div></div>`;
       const btn = document.createElement('button');
       btn.className = 'hud-btn';
+      const lockedOut = Boolean(sim.player.wrecked || sim.player.busted);
       btn.textContent = owned ? (u.kind === 'weapon' && sim.player.weapon === u.weaponId ? 'Equipped' : 'Owned') : `$${u.cost}`;
-      btn.disabled = !owned && sim.player.cash < u.cost;
+      btn.disabled = lockedOut || (!owned && sim.player.cash < u.cost);
       btn.addEventListener('click', () => {
         const res = sim.buyUpgrade(u.id);
         if (res.ok) showBanner(owned ? `EQUIPPED ${u.id.toUpperCase()}` : `BOUGHT ${u.id.toUpperCase()}`);
@@ -163,6 +165,11 @@ async function main() {
     if (visorBtn) visorBtn.textContent = `Visor: ${k.toUpperCase()}`;
     if (emScaleEl) {
       emScaleEl.classList.toggle('hidden', k === 'vis');
+      const barEl = emScaleEl.querySelector('.em-scale-bar');
+      if (barEl) {
+        barEl.classList.remove('preset-ir', 'preset-uv', 'preset-xray', 'preset-radio');
+        if (k !== 'vis') barEl.classList.add(`preset-${k}`);
+      }
       const meta = EM_SCALE_META[k];
       if (meta && emScaleTitleEl) emScaleTitleEl.textContent = meta.title;
       if (meta && emScaleTicksEl) {
@@ -265,11 +272,12 @@ async function main() {
     onSessionChange({ mode, stereoActive }) {
       document.body.classList.toggle('rash-stereo', mode === 'stereo-preview');
       if (stereoActive) {
-        preXrCameraMode = state.cameraMode;
+        if (prevXrMode === 'flat') preXrCameraMode = state.cameraMode;
         setCameraMode('cockpit');
       } else {
         setCameraMode(preXrCameraMode);
       }
+      prevXrMode = mode;
     }
   });
   await xrManager.probeSupport();
@@ -302,14 +310,18 @@ async function main() {
   window.addEventListener('touchstart', unlockAudioOnce, { once: true });
 
   const keys = new Set();
-  const isFormEl = (el) => el && ['SELECT', 'INPUT', 'TEXTAREA', 'BUTTON'].includes(el.tagName);
+  const isFormEl = (el) => el && ['SELECT', 'INPUT', 'TEXTAREA'].includes(el.tagName);
   const modalOpen = () => Boolean(
     (garageModal && !garageModal.classList.contains('hidden')) ||
     (finishModal && !finishModal.classList.contains('hidden'))
   );
+  document.querySelectorAll('.hud-btn').forEach((btn) => {
+    btn.addEventListener('click', () => btn.blur());
+  });
   window.addEventListener('blur', () => keys.clear());
   window.addEventListener('keydown', (e) => {
     if (isFormEl(e.target) || isFormEl(document.activeElement)) return;
+    if ((e.code === 'Space' || e.code === 'Enter') && (e.target?.tagName === 'BUTTON' || document.activeElement?.tagName === 'BUTTON')) return;
     if (e.code === 'Escape' && garageModal && !garageModal.classList.contains('hidden')) {
       garageModal.classList.add('hidden');
       return;
@@ -342,7 +354,9 @@ async function main() {
     document.getElementById('hud-body')?.classList.toggle('collapsed');
   });
   document.getElementById('btn-garage')?.addEventListener('click', () => {
+    if (finishModal && !finishModal.classList.contains('hidden')) return;
     garageModal?.classList.toggle('hidden');
+    keys.clear();
     renderGarage();
   });
   document.getElementById('btn-garage-close')?.addEventListener('click', () => garageModal?.classList.add('hidden'));
@@ -421,7 +435,10 @@ async function main() {
     steer = Math.max(-1, Math.min(1, steer));
     const nitro = keys.has('ShiftLeft') || keys.has('ShiftRight') || autoNitroTimer > 0 || Boolean(xrIn.gripRight);
 
-    sim.step(dt, { throttle, brake, steer, nitro });
+    const garageOpen = Boolean(garageModal && !garageModal.classList.contains('hidden'));
+    if (!garageOpen) {
+      sim.step(dt, { throttle, brake, steer, nitro });
+    }
     const camPose = renderer3d.render(dt, { xrMode: xrManager.getMode(), ipdM: xrManager.ipdM });
     overlay?.updateAndRender({ dtS: dt, ...camPose });
     revealHud();
@@ -566,14 +583,19 @@ async function main() {
     }
   };
   renderer3d.renderer.setAnimationLoop(loop);
-  window.addEventListener('beforeunload', () => {
+  let cleanedUp = false;
+  const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
     clearTimeout(fallbackRevealTimer);
     renderer3d?.renderer?.setAnimationLoop?.(null);
     xrManager?.dispose?.();
     overlay?.dispose?.();
     renderer3d?.dispose?.();
     audio?.dispose?.();
-  });
+  };
+  window.addEventListener('pagehide', cleanup);
+  window.addEventListener('beforeunload', cleanup);
 }
 
 main();

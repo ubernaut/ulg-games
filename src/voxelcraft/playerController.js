@@ -25,9 +25,10 @@ export function createPlayerController(canvas, world, {
   let lastX = 0;
   let lastY = 0;
 
-  const isFormEl = (el) => el && ['SELECT', 'INPUT', 'TEXTAREA', 'BUTTON'].includes(el.tagName);
+  const isFormEl = (el) => el && ['SELECT', 'INPUT', 'TEXTAREA'].includes(el.tagName);
   const onKeyDown = (e) => {
     if (isFormEl(e.target) || isFormEl(document.activeElement)) return;
+    if ((e.code === 'Space' || e.code === 'Enter') && (e.target?.tagName === 'BUTTON' || document.activeElement?.tagName === 'BUTTON')) return;
     keys.add(e.code);
     if (e.code === 'KeyF') state.flyMode = !state.flyMode;
   };

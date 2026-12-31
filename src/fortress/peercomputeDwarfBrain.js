@@ -574,10 +574,14 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
       if (markerIdx >= 0) {
         completion = completion.slice(markerIdx + 'JSON: {"action":"'.length);
         const clean = completion.trimStart().replace(/^"+/, '');
-        outText = `{"action":"${clean}${clean.includes('}') ? '' : '}'}`;
+        outText = (clean && !clean.startsWith('}'))
+          ? `{"action":"${clean}${clean.includes('}') ? '' : '}'}`
+          : completion.trim();
       } else if (fewShotPrompt.endsWith('JSON: {"action":"') && completion.trim() && !completion.trimStart().startsWith('{')) {
         const clean = completion.trimStart().replace(/^"+/, '');
-        outText = `{"action":"${clean}${clean.includes('}') ? '' : '}'}`;
+        outText = (clean && !clean.startsWith('}'))
+          ? `{"action":"${clean}${clean.includes('}') ? '' : '}'}`
+          : completion.trim();
       } else {
         const sayIdx = completion.lastIndexOf('Line: "');
         if (sayIdx >= 0) completion = completion.slice(sayIdx + 'Line: "'.length);
@@ -741,6 +745,7 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
   }
 
   function runConversation(args) {
+    if (disposed) return Promise.resolve(null);
     return new Promise((resolve) => {
       const entry = { kind: 'conv', req: args, resolve };
       queue.unshift(entry);
@@ -749,6 +754,7 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
   }
 
   function enqueueRequest(req, urgent = false) {
+    if (disposed) return Promise.resolve(null);
     return new Promise((resolve) => {
       const entry = { kind: 'decision', req, resolve };
       if (urgent) queue.unshift(entry);
@@ -762,27 +768,33 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
   }
 
   let drainTimer = null;
+  let inFlightPromise = null;
   async function drainQueue() {
     if (busy || status !== 'ready' || disposed) return;
     const item = queue.shift();
     if (!item) return;
     busy = true;
-    try {
-      const res = item.kind === 'conv'
-        ? await runConversationInternal(item.req)
-        : await runCompletion(item.req);
-      item.resolve(res);
-    } catch (err) {
-      lastError = String(err?.message || err);
-      console.error('[peercompute-brain] Queue task error:', err);
-      item.resolve(null);
-    } finally {
-      busy = false;
-      if (queue.length > 0 && !disposed) {
-        if (drainTimer) clearTimeout(drainTimer);
-        drainTimer = setTimeout(() => { drainTimer = null; void drainQueue(); }, 25);
+    const p = (async () => {
+      try {
+        const res = item.kind === 'conv'
+          ? await runConversationInternal(item.req)
+          : await runCompletion(item.req);
+        item.resolve(res);
+      } catch (err) {
+        lastError = String(err?.message || err);
+        console.error('[peercompute-brain] Queue task error:', err);
+        item.resolve(null);
+      } finally {
+        busy = false;
+        inFlightPromise = null;
+        if (queue.length > 0 && !disposed) {
+          if (drainTimer) clearTimeout(drainTimer);
+          drainTimer = setTimeout(() => { drainTimer = null; void drainQueue(); }, 25);
+        }
       }
-    }
+    })();
+    inFlightPromise = p;
+    await p;
   }
 
   function getStats() {
@@ -819,6 +831,9 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
     while (queue.length > 0) {
       const item = queue.shift();
       try { item?.resolve?.(null); } catch {}
+    }
+    if (inFlightPromise) {
+      try { await inFlightPromise; } catch {}
     }
     if (wllama) {
       try { await wllama.exit(); } catch {}

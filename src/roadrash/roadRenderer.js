@@ -530,19 +530,24 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
     const trackGroup = new THREE.Group();
     const roadPos = [], roadUv = [], roadIdx = [];
     const flPos = [], flIdx = [];
+    const oceanPos = [], oceanIdx = [];
     const halfFull = ROAD_HALF_WIDTH_M + ROAD_SHOULDER_M;
     const nS = track.samples.length;
-    let minTrackX = Infinity;
     for (let i = 0; i < nS; i += 1) {
       const smp = track.samples[i];
-      if (smp.x < minTrackX) minTrackX = smp.x;
       const rx = Math.cos(smp.yaw), rz = Math.sin(smp.yaw);
       roadPos.push(smp.x - rx * halfFull, smp.y, smp.z - rz * halfFull);
       roadPos.push(smp.x + rx * halfFull, smp.y, smp.z + rz * halfFull);
       const v = smp.s * 0.085;
       roadUv.push(0, v, 1, v);
 
-      flPos.push(smp.x - rx * 145, smp.y - 0.6, smp.z - rz * 145);
+      if (track.hasOcean) {
+        flPos.push(smp.x - rx * 42, smp.y - 3.8, smp.z - rz * 42);
+        oceanPos.push(smp.x - rx * 3200, -3.5, smp.z - rz * 3200);
+        oceanPos.push(smp.x - rx * (halfFull + 24), -3.5, smp.z - rz * (halfFull + 24));
+      } else {
+        flPos.push(smp.x - rx * 145, smp.y - 0.6, smp.z - rz * 145);
+      }
       flPos.push(smp.x - rx * halfFull, smp.y - 0.08, smp.z - rz * halfFull);
       flPos.push(smp.x + rx * halfFull, smp.y - 0.08, smp.z + rz * halfFull);
       flPos.push(smp.x + rx * 145, smp.y - 0.6, smp.z + rz * 145);
@@ -552,6 +557,9 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
         const b = i * 4;
         flIdx.push(b, b + 1, b + 4, b + 1, b + 5, b + 4);
         flIdx.push(b + 2, b + 3, b + 6, b + 3, b + 7, b + 6);
+        if (track.hasOcean) {
+          oceanIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
       }
     }
     const roadGeo = new THREE.BufferGeometry();
@@ -568,12 +576,14 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
     trackGroup.add(tagThermal(new THREE.Mesh(flGeo, groundMat), 296, { metalness: 0.0, sunGain: 22 }));
 
     if (track.hasOcean) {
+      const oceanGeo = new THREE.BufferGeometry();
+      oceanGeo.setAttribute('position', new THREE.Float32BufferAttribute(oceanPos, 3));
+      oceanGeo.setIndex(oceanIdx);
+      oceanGeo.computeVertexNormals();
       const ocean = tagThermal(new THREE.Mesh(
-        new THREE.PlaneGeometry(4000, 10000),
-        new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.14, metalness: 0.55 })
+        oceanGeo,
+        new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.14, metalness: 0.55, side: THREE.DoubleSide })
       ), 278, { metalness: 0.15, sunGain: 12 });
-      ocean.rotation.x = -Math.PI * 0.5;
-      ocean.position.set(minTrackX - 2080, -3.5, -2200);
       trackGroup.add(ocean);
     }
 
@@ -903,7 +913,7 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
     if (skyDome) skyDome.position.set(eyeWorld[0], eyeWorld[1] - 20, eyeWorld[2]);
 
     if (xrMode === 'immersive-vr') {
-      xrRig.position.set(eyeWorld[0], eyeWorld[1] - 0.15, eyeWorld[2]);
+      xrRig.position.set(pTr.x, pTr.y + (sim.player.yAir || 0), pTr.z);
       xrRig.rotation.order = 'YXZ';
       xrRig.rotation.set(pTr.pitch * 0.5, -pTr.yaw, 0);
       renderer.setScissorTest(false);
@@ -913,8 +923,12 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
       stereoActive = true;
       xrRig.position.set(0, 0, 0);
       xrRig.rotation.set(0, 0, 0);
-      const halfW = Math.floor(cssW * 0.5);
-      halfAspect = Math.max(0.25, halfW / Math.max(1, cssH));
+      const dpr = renderer.getPixelRatio();
+      const fullW = Math.max(2, Math.round(cssW * dpr));
+      const fullH = Math.max(1, Math.round(cssH * dpr));
+      const halfPx = Math.floor(fullW * 0.5);
+      const halfW = halfPx / dpr;
+      halfAspect = Math.max(0.25, halfPx / fullH);
       const poses = computeStereoEyePoses(eyeWorld, fwd, cameraUpWorld, ipdM);
       leftEye = poses.leftEye;
       rightEye = poses.rightEye;

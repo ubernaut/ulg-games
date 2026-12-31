@@ -344,6 +344,9 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
       player.wipeoutTimer = Math.max(0, player.wipeoutTimer - dt);
       player.speedMs *= Math.max(0, 1 - 1.9 * dt);
       player.s = Math.min(track.lengthM, player.s + player.speedMs * dt);
+      if (!player.finished && player.s >= track.lengthM - 6) {
+        markPlayerFinished();
+      }
       player.riderRunOffset = Math.max(0, player.riderRunOffset - 3.6 * dt);
       player.rollRad = player.rollRad * 0.9 + (Math.PI * 0.44) * 0.1;
       player.lateral += player.lateralVel * dt;
@@ -363,18 +366,20 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
       }
       if (player.wipeoutTimer <= 0) {
         player.rollRad = 0;
-        if (!player.finished && player.s >= track.lengthM - 6) {
-          markPlayerFinished();
-        } else if (player.bikeHp <= 0 && !player.wrecked) {
-          player.wrecked = true;
-          player.speedMs = 0;
-          player.cash = Math.max(0, player.cash - 120);
-          emit({ kind: 'banner', text: 'BIKE TOTALED! -$120 TOW' });
-        } else if (Math.abs(cop.s - player.s) < 15 && !player.busted) {
-          // Check if busted by nearby motor cop while down!
-          player.busted = true;
-          emit({ kind: 'banner', text: 'BUSTED! -$100 FINE' });
-          player.cash = Math.max(0, player.cash - 100);
+        if (!player.finished) {
+          if (player.s >= track.lengthM - 6) {
+            markPlayerFinished();
+          } else if (player.bikeHp <= 0 && !player.wrecked) {
+            player.wrecked = true;
+            player.speedMs = 0;
+            player.cash = Math.max(0, player.cash - 120);
+            emit({ kind: 'banner', text: 'BIKE TOTALED! -$120 TOW' });
+          } else if (Math.abs(cop.s - player.s) < 15 && !player.busted) {
+            // Check if busted by nearby motor cop while down!
+            player.busted = true;
+            emit({ kind: 'banner', text: 'BUSTED! -$100 FINE' });
+            player.cash = Math.max(0, player.cash - 100);
+          }
         }
       }
     } else if (!player.busted) {
@@ -535,7 +540,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
         emit({ kind: 'scrape_sparks', posWorld: [tr.x, tr.y + 0.65, tr.z], speedMs: 22 });
       }
       r.attackCooldown -= dt;
-      if (r.attackCooldown <= 0 && ds < 2.6 && dl < 2.6 && player.wipeoutTimer <= 0) {
+      if (r.attackCooldown <= 0 && ds < 2.6 && dl < 2.6 && player.wipeoutTimer <= 0 && player.yAir < 1.35 && !player.finished && !player.wrecked && !player.busted) {
         r.attackCooldown = 2.4 + Math.random() * 1.8;
         r.attackTimer = 0.34;
         r.attackSide = player.lateral >= r.lateral ? 1 : -1;
