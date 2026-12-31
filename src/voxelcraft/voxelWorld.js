@@ -744,6 +744,38 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
     return failed;
   }
 
+  function stepGranularGravity(cx, cy, cz, radius = 4, onFall = null) {
+    const x0 = Math.max(1, cx - radius);
+    const x1 = Math.min(WORLD_SIZE_X - 2, cx + radius);
+    const z0 = Math.max(1, cz - radius);
+    const z1 = Math.min(WORLD_SIZE_Z - 2, cz + radius);
+    const y0 = Math.max(2, cy - 3);
+    const y1 = Math.min(WORLD_SIZE_Y - 2, cy + 12);
+    let moved = 0;
+    for (let z = z0; z <= z1 && moved < 16; z += 1) {
+      for (let x = x0; x <= x1 && moved < 16; x += 1) {
+        for (let y = y0; y <= y1 && moved < 16; y += 1) {
+          const m = getMat(x, y, z);
+          if (m !== ids.sand || isGlassVoxel(x, y, z)) continue;
+          let targetY = y;
+          while (targetY > 1) {
+            const below = getMat(x, targetY - 1, z);
+            if (below === 0 || isLiquidVoxel(x, targetY - 1, z)) targetY -= 1;
+            else break;
+          }
+          if (targetY < y) {
+            const tK = getTemp(x, y, z);
+            setVoxel(x, y, z, 0, 293.15);
+            setVoxel(x, targetY, z, ids.sand, tK, { vitrified: false });
+            moved += 1;
+            onFall?.({ x, fromY: y, toY: targetY, z, tempK: tK });
+          }
+        }
+      }
+    }
+    return moved;
+  }
+
   function findSurfaceY(x, z) {
     for (let y = WORLD_SIZE_Y - 1; y >= 0; y -= 1) {
       if (getMat(x, y, z) !== 0) return y;
@@ -834,6 +866,7 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
     findSurfaceY,
     raycast,
     evaluateStructuralCollapse,
+    stepGranularGravity,
     markChunkDirtyAt,
     getMaterialInfoForVoxel(mId) {
       if (!mId || mId < 1 || mId > bank.count) return null;

@@ -105,3 +105,21 @@ test('Cellular fluid flow moves H2O downward and quenches molten magma on contac
   assert.ok(res2.quenchEvents >= 1 || events.some((e) => e.type === 'quench'), 'expected magma-water quench event');
   assert.ok(world.getTemp(21, 40, 20) < 1000, `expected quenched basalt temp < 1000 K, got ${world.getTemp(21, 40, 20)}`);
 });
+
+test('Granular sand falls under gravity while vitrified SiO2 glass stays suspended', () => {
+  const world = createVoxelCraftWorld({ seed: 4207 });
+  for (let y = 30; y <= 38; y += 1) {
+    world.setVoxel(30, y, 30, 0, 293.15);
+    world.setVoxel(32, y, 30, 0, 293.15);
+  }
+  world.setVoxel(30, 29, 30, world.ids.granite, 293.15);
+  world.setVoxel(32, 29, 30, world.ids.granite, 293.15);
+  world.setVoxel(30, 35, 30, world.ids.sand, 293.15, { vitrified: false });
+  world.setVoxel(32, 35, 30, world.ids.sand, 293.15, { vitrified: true });
+
+  const moved = world.stepGranularGravity(31, 35, 30, 3);
+  assert.equal(moved, 1, 'only unvitrified sand should fall');
+  assert.equal(world.getMat(30, 35, 30), 0);
+  assert.equal(world.getMat(30, 30, 30), world.ids.sand, 'sand should land cleanly on granite floor');
+  assert.equal(world.getMat(32, 35, 30), world.ids.sand, 'vitrified glass must remain suspended');
+});

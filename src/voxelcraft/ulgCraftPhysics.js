@@ -51,6 +51,7 @@ export function createCraftPhysics(device, world) {
   let fluidFlowEvents = 0;
   let quenchEvents = 0;
   let smeltedCount = 0;
+  let sandFalls = 0;
   let lastRxnEquation = '';
   const activeFires = new Map(); // "x,y,z" -> { x, y, z, fuel, isFuel }
 
@@ -106,14 +107,34 @@ export function createCraftPhysics(device, world) {
   }
 
   function runCollapseCheck(cx, cy, cz, radius = 8) {
+    const fell = world.stepGranularGravity?.(cx, cy, cz, Math.min(5, radius), (ev) => {
+      sandFalls += 1;
+      syncCellOccupancy(ev.x, ev.fromY, ev.z);
+      syncCellOccupancy(ev.x, ev.toY, ev.z);
+      spawnBlockDebris(ev.x, ev.toY + 0.3, ev.z, 'SiO2', ev.tempK, [0, 0.9, 0], 3, 0.14);
+    }) || 0;
     const failed = world.evaluateStructuralCollapse(cx, cy, cz, radius);
-    if (failed.length === 0) return 0;
+    if (failed.length === 0) return fell;
     for (const f of failed) {
       collapsedBlocks += 1;
       syncCellOccupancy(f.x, f.y, f.z);
       spawnBlockDebris(f.x, f.y, f.z, f.matKey, f.tempK, [0, -1.2, 0], 5);
     }
-    return failed.length;
+    return fell + failed.length;
+  }
+
+  function stokeFurnace(deltaK = 350) {
+    const nextT = Math.min(2400, world.getTemp(51, 22, 51) + deltaK);
+    world.setTemp(51, 22, 51, nextT);
+    spawnBlockDebris(51, 22.8, 51, 'Fe', Math.min(2200, nextT), [0, 2.8, 0], 5, 0.08);
+    physics.injectBlastAndThermal({
+      posM: [51.5, 22.8, 51.5],
+      radiusM: 2.2,
+      energyJ: 5e4,
+      peakPressurePa: 1.4e5,
+      heatJ: 8e5
+    });
+    return nextT;
   }
 
   function mineBlock(x, y, z, { instant = false } = {}) {
@@ -389,12 +410,22 @@ export function createCraftPhysics(device, world) {
 
   let fireTimer = 0;
   let cellTimer = 0;
+  let emberTimer = 0;
   let frameCounter = 0;
 
   function step(dtS) {
     frameCounter += 1;
     fireTimer += dtS;
     cellTimer += dtS;
+    emberTimer += dtS;
+
+    if (emberTimer >= 0.45) {
+      emberTimer = 0;
+      const fTemp = world.getTemp(51, 22, 51);
+      if (fTemp > 500) {
+        spawnBlockDebris(51, 22.7, 51, 'C', Math.min(2000, Math.max(1150, fTemp)), [0, 2.2, 0], 2, 0.06);
+      }
+    }
 
     if (cellTimer >= 0.22) {
       cellTimer = 0;
@@ -455,6 +486,7 @@ export function createCraftPhysics(device, world) {
     triggerThermiteReaction,
     triggerSodiumWaterReaction,
     smeltRecipe,
+    stokeFurnace,
     setPlayerProbe,
     runCollapseCheck,
     step,
@@ -464,6 +496,7 @@ export function createCraftPhysics(device, world) {
         minedBlocks,
         placedBlocks,
         collapsedBlocks,
+        sandFalls,
         reactionEvents,
         thermiteReactions,
         meltedBlocks,

@@ -113,6 +113,25 @@ async function main() {
       const sum = physics.inventory.getSummary();
       drawerBody.innerHTML = '';
 
+      const fTemp = world.getTemp(51, 22, 51);
+      const tPct = Math.max(4, Math.min(100, Math.round((fTemp / 2000) * 100)));
+      const gCard = document.createElement('div');
+      gCard.className = 'furnace-gauge';
+      gCard.innerHTML =
+        `<div class="furnace-gauge-top"><span>Crucible: ${Math.round(fTemp)} K</span><span>Fe Tm 1811 K</span></div>` +
+        `<div class="furnace-track"><div class="furnace-fill" style="width:${tPct}%"></div></div>`;
+      const stokeBtn = document.createElement('button');
+      stokeBtn.className = 'drawer-btn';
+      stokeBtn.type = 'button';
+      stokeBtn.textContent = 'Stoke Furnace (+350 K)';
+      stokeBtn.addEventListener('click', () => {
+        physics.stokeFurnace(350);
+        audio.playSmelt();
+        renderForgeDrawer();
+      });
+      gCard.appendChild(stokeBtn);
+      drawerBody.appendChild(gCard);
+
       const pSec = document.createElement('div');
       pSec.className = 'drawer-section';
       const pLbl = document.createElement('div');
