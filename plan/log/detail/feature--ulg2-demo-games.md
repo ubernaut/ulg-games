@@ -77,3 +77,29 @@ Build three demo games using the `ulg2` branch of ULG:
   - R1: Telemetry after `selectTrack('sierra')` still displays stale `MPM: 182 pts (182 molten)` from previous track wipeout (`00:07`–`00:10`).
   - R2: `Visor: IR` turns Sierra sky and desert into flat pale blue-grey without crisp exhaust/engine thermal separation (`00:08`–`00:10`).
   - R3: Starts dead last (`POS 12 / 12`) without a staggered grid/countdown; missing WebXR handlebar-cockpit stereo mode.
+
+### Loop 1 Adversarial Audit Summary (read-only research subagent)
+
+- Flagged 17 concrete P0/P1/P2 issues across shared engine and all 4 games, mapped into Loops 2–8:
+  - Shared/Hub/RoadOverlay (fixed in Loop 2): `clearParticles()` stale async readbacks, fabricated `h2_add`, silent `lawGraph.executeStep` catch, Hub probe `GPUDevice` leak, `index.html` `20 -> 26` copy, `roadOverlay.js` `anchorWorld` reset.
+  - Quake (Loop 3): `XR_SCALE = 30` vs `37.5`, narrow corridor blocking props + missing `inspectPropsRay`, centroid `findNearestSurface`, decal orientation, early loading flash, `explobox` re-detonation, `clearProps` GPU leaks, fallback brick collision/damage/disposal.
+  - Craft (Loop 4), Fortress (Loop 5), Road Rash (Loop 6) queued in subsequent loops.
+
+## 2026-12-30 — Loop 2: Shared WebXR Manager, Stereo WebGPU Renderer & LWIR Ironbow Fix
+
+### Changes
+
+- **Shared WebXR (`src/shared/ulgWebXr.js`, `tests/unit/ulgWebXr.test.mjs`):** Implemented IPD stereo pose math (`DEFAULT_IPD_M = 0.064`), `probeSupport()`, `enterImmersiveVr()` (`local-floor`, `XRGPUBinding`, `stereo-preview` SBS fallback), deadzone `0.18` + `30°` snap-turn hysteresis, `injectVirtualInput()`, and `mountVrButton()`.
+- **Multi-Eye WebGPU PBR (`src/shared/ulgPbrGpuRenderer.js`):** Upgraded `frameBuf` to 2-slot `EYE_UNIFORM_STRIDE = 768` B dynamic offsets (`minBindingSize: 656`) with `eye_rect` clamp across all 5 bind group layouts, added `viewport`/`clearTarget`/`updateShadows`/`uniformSlot` + `renderStereoFrame()`, capped MPM shard `drawIndexed` to `activeEstimate`, and replaced per-temperature Wien-peak inversion with monotonic `ulg_lwir_ironbow` thermal ramp across SKY/SOLID/TRANSLUCENT/MPM/FVM shaders.
+- **Physics Bridge & Hub (`src/shared/ulgPhysicsBridge.js`, `src/hub/hub.js`, `index.html`, `src/roadrash/roadOverlay.js`, `.gitignore`):** Added `resetEpoch` and full state reset inside `clearParticles()`, removed unconditional fabricated `h2_add`, surfaced `lawGraph.executeStep` failures via `lastError`, destroyed Hub probe `GPUDevice`, exposed live `state.webxr` + WebXR badge on Hub, updated copy `20 -> 26`, reset `anchorWorld` on `roadOverlay.reset()`, and gitignored `.icc/runtime-traces-oracle-view/`.
+
+### Verification
+
+- `npm test`: **24/24 passed** (`945 ms`).
+- `npm run build`: **passed** (`560 ms`).
+- `npm run test:e2e`: **10/10 passed** (`1.7m`, `0` errors; Hub confirmed `webxr.recommendedMode: "stereo-preview"`).
+- `npm run test:videocap`: **4/4 passed** (`50.6s`, `0` errors). All 4 Loop 2 WebM videos watched via `read_file` (`VideoOptions`):
+  - `voxelcraft-loop.webm` (`00:07`): LWIR Ironbow fix confirmed — crisp deep indigo/violet rock and water with bright molten/torch hot spots; `#tool-bar` early flash at `00:00` queued for Loop 4.
+  - `fortress-loop.webm` (`00:13`): LWIR Ironbow fix confirmed — crisp indigo cutaway stone with glowing orange/pink `2170 K` hearth/cave-in hot spots; speech bubble overlap (`00:06–00:11`) and truncated JSON reply queued for Loop 5.
+  - `roadrash-loop.webm` (`00:07`): Track-swap reset confirmed (`MPM: 0 pts (0 molten)`); stale `POS 8 / 12` flash (`00:00`) and CSS-filtered IR visor (`00:08–00:10`) queued for Loop 6.
+  - `quake-loop.webm`: Corridor props/blast (`Props: 0 blown`), loading flash (`00:00–00:01`), CSS IR filter, muzzle flash & ricochet sparks queued for Loop 3.

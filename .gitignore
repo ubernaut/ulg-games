@@ -5,4 +5,5 @@ playwright-report/
 public/quake-assets/*.pak
 public/quake-assets/maps/
 .cache/
+.icc/runtime-traces-oracle-view/
 *.log

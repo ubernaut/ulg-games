@@ -41,6 +41,7 @@ export { EM_SENSOR_PRESETS, resolveEmSensorPreset };
 
 const EM_WGSL = buildEmSensorWgsl('fu.em_sensor');
 const SHADOW_MAP_SIZE = 2048;
+const EYE_UNIFORM_STRIDE = 768; // 256-byte aligned dynamic offset per stereo eye (>= 656 B struct)
 
 const CAMERA_UNIFORM_WGSL = /* wgsl */ `
 struct FrameUniforms {
@@ -52,13 +53,43 @@ struct FrameUniforms {
   sky_zenith: vec4<f32>,     // xyz = zenith linear rgb, w = z_cutaway_y
   sky_horizon: vec4<f32>,    // xyz = horizon linear rgb, w = fog_density
   ground_col: vec4<f32>,     // xyz = ground bounce rgb, w = vol_intensity
-  viewport: vec4<f32>,       // x = width, y = height, z = near, w = far
+  viewport: vec4<f32>,       // x = full width, y = full height, z = near, w = far
   em_sensor: vec4<f32>,      // x = log10Min, y = log10Max, z = active(0/1), w = gain
   shadow_cfg: vec4<f32>,     // x = shadowEnabled(0/1), y = bias, z = texSize, w = pcfScale
   light_meta: vec4<f32>,     // x = activePointLightCount (0..8)
   point_pos_rad: array<vec4<f32>, 8>,  // xyz = world pos (m), w = light radius (m)
   point_temp_str: array<vec4<f32>, 8>, // x = tempK, y = intensityScale, z = flickerAmp, w = 0
+  eye_rect: vec4<f32>,       // x = x0, y = y0, z = x1, w = y1 (px bounds for stereo clamp)
 };
+`;
+
+const LWIR_HELPER_WGSL = /* wgsl */ `
+// Physical monotonic LWIR false-color ironbow ramp fixing Wien-peak inversion at 293 K vs 2170 K:
+//   250 K cold sky -> deep indigo
+//   293 K ambient  -> cool steel-blue/violet modulated by emissivity & solar/AO relief
+//   550 K warm     -> magenta/crimson
+//   1000 K hot     -> bright orange
+//   1800+ K molten -> amber-yellow -> incandescent white
+fn ulg_is_ir_visor(em_cfg: vec4<f32>) -> bool {
+  return em_cfg.z >= 0.5 && em_cfg.x < -5.2 && em_cfg.y > -4.8;
+}
+
+fn ulg_lwir_ironbow(temp_k: f32, emiss: f32) -> vec3<f32> {
+  let u = clamp((temp_k - 245.0) / 1550.0, 0.0, 1.0);
+  let e_scale = clamp(emiss, 0.25, 1.0);
+  let low = clamp((temp_k - 245.0) / 120.0, 0.0, 1.0) * e_scale;
+  var c: vec3<f32>;
+  if (u < 0.09) {
+    c = mix(vec3<f32>(0.025, 0.035, 0.14), vec3<f32>(0.10, 0.13, 0.36), low);
+  } else if (u < 0.30) {
+    c = mix(vec3<f32>(0.10, 0.13, 0.36), vec3<f32>(0.58, 0.10, 0.52), (u - 0.09) / 0.21);
+  } else if (u < 0.62) {
+    c = mix(vec3<f32>(0.58, 0.10, 0.52), vec3<f32>(1.0, 0.44, 0.06), (u - 0.30) / 0.32);
+  } else {
+    c = mix(vec3<f32>(1.0, 0.44, 0.06), vec3<f32>(1.0, 0.98, 0.80), (u - 0.62) / 0.38);
+  }
+  return c;
+}
 `;
 
 const IBL_HELPERS_WGSL = /* wgsl */ `
@@ -84,6 +115,7 @@ const SKY_WGSL = /* wgsl */ `
 ${ULG_MATERIAL_PBR_WGSL}
 ${CAMERA_UNIFORM_WGSL}
 ${EM_WGSL}
+${LWIR_HELPER_WGSL}
 
 @group(0) @binding(0) var<uniform> fu: FrameUniforms;
 
@@ -120,7 +152,12 @@ fn fs_sky(inp: SkyOut) -> @location(0) vec4<f32> {
   let mu = max(0.0, dot(rd, sun_d));
   let mie = pow(mu, 16.0) * 0.35 + pow(mu, 220.0) * 3.8;
   col = col + vec3<f32>(1.0, 0.92, 0.78) * mie;
-  col = em_sensor_map_rgb(col, 250.0 + mie * 1400.0, max(0.0, up) * 0.25, mie * 0.05, max(0.0, 1.0 - abs(up)) * 0.12, 0.0);
+  if (ulg_is_ir_visor(fu.em_sensor)) {
+    let sky_t = select(276.0, 246.0 + pow(mu, 80.0) * 320.0, up >= 0.0);
+    col = ulg_lwir_ironbow(sky_t, 0.85);
+  } else {
+    col = em_sensor_map_rgb(col, 250.0 + mie * 1400.0, max(0.0, up) * 0.25, mie * 0.05, max(0.0, 1.0 - abs(up)) * 0.12, 0.0);
+  }
   col = ulg_linear_to_srgb(ulg_aces_filmic(col));
   return vec4<f32>(col, 1.0);
 }
@@ -153,6 +190,7 @@ ${UNIFIED_MAT_ROW_WGSL}
 ${CAMERA_UNIFORM_WGSL}
 ${IBL_HELPERS_WGSL}
 ${EM_WGSL}
+${LWIR_HELPER_WGSL}
 
 @group(0) @binding(0) var<uniform> fu: FrameUniforms;
 @group(0) @binding(1) var<storage, read> materials: array<UnifiedMatRow>;
@@ -401,9 +439,14 @@ fn fs_solid(inp: VOut) -> @location(0) vec4<f32> {
   }
   col = col + emiss;
 
-  // Full ULG2 EM-spectrum sensor remap with subtle solar/AO radiative temperature contrast for FLIR IR
-  let t_rad = temp_k + shadow_vis * max(0.0, dot(n, l)) * 22.0 - (1.0 - ao) * 14.0 + (fine - 0.5) * 6.0;
-  col = em_sensor_map_rgb(col, t_rad, stress * 0.2, max(0.0, (temp_k - 1200.0) * 0.0005), 0.0, 0.0);
+  // Full ULG2 EM-spectrum sensor remap with monotonic ironbow LWIR relief
+  let t_rad = temp_k + shadow_vis * max(0.0, dot(n, l)) * 38.0 - (1.0 - ao) * 24.0 + (fine - 0.5) * 14.0;
+  if (ulg_is_ir_visor(fu.em_sensor)) {
+    let emiss_mat = mix(0.92, 0.34, metallic);
+    col = ulg_lwir_ironbow(t_rad, emiss_mat) * (0.45 + 0.55 * ao);
+  } else {
+    col = em_sensor_map_rgb(col, t_rad, stress * 0.2, max(0.0, (temp_k - 1200.0) * 0.0005), 0.0, 0.0);
+  }
 
   // Exponential distance atmospheric haze (only in VIS mode)
   let dist = length(inp.world_pos - fu.cam_pos_time.xyz);
@@ -421,6 +464,7 @@ ${UNIFIED_MAT_ROW_WGSL}
 ${CAMERA_UNIFORM_WGSL}
 ${IBL_HELPERS_WGSL}
 ${EM_WGSL}
+${LWIR_HELPER_WGSL}
 
 @group(0) @binding(0) var<uniform> fu: FrameUniforms;
 @group(0) @binding(1) var<storage, read> materials: array<UnifiedMatRow>;
@@ -487,7 +531,9 @@ fn fs_tr(inp: VOut) -> @location(0) vec4<f32> {
   let d_fg = refraction_linear_eye_depth(inp.clip_pos.z, fu.inv_view_proj);
   let water_thick = clamp(max(0.0, d_bg - d_fg), 0.0, 20.0);
 
-  let refract_px = clamp(px + vec2<i32>(n.xz * select(8.0, 18.0, is_liquid)), vec2<i32>(0), max(vec2<i32>(0), dims - vec2<i32>(1)));
+  let eye_lo = vec2<i32>(fu.eye_rect.xy);
+  let eye_hi = max(eye_lo, vec2<i32>(fu.eye_rect.zw) - vec2<i32>(1));
+  let refract_px = clamp(px + vec2<i32>(n.xz * select(8.0, 18.0, is_liquid)), eye_lo, eye_hi);
   let refract_depth = textureLoad(scene_depth_tex, refract_px, 0);
   let use_px = select(px, refract_px, refract_depth >= inp.clip_pos.z - 1.0e-5);
   let bg_rgb = ulg_srgb_to_linear(textureLoad(scene_col_tex, use_px, 0).rgb);
@@ -504,7 +550,11 @@ fn fs_tr(inp: VOut) -> @location(0) vec4<f32> {
 
   let foam = select(0.0, (1.0 - smoothstep(0.0, 0.35, water_thick)) * 0.38, is_liquid);
   var col = mix(refracted, ibl_refl, clamp(f.r * 1.15 + 0.06, 0.06, 0.85)) + sun_spec + vec3<f32>(0.75, 0.82, 0.90) * foam;
-  col = em_sensor_map_rgb(col, inp.mat_info.z - 16.0, 0.0, 0.0, 0.0, 0.0);
+  if (ulg_is_ir_visor(fu.em_sensor)) {
+    col = ulg_lwir_ironbow(inp.mat_info.z - 12.0, 0.55);
+  } else {
+    col = em_sensor_map_rgb(col, inp.mat_info.z - 16.0, 0.0, 0.0, 0.0, 0.0);
+  }
   let alpha = select(clamp(0.45 + f.r * 0.45, 0.35, 0.92), 0.96, is_liquid);
   return vec4<f32>(ulg_linear_to_srgb(ulg_aces_filmic(col)), alpha);
 }
@@ -517,6 +567,7 @@ ${UNIFIED_MPM_ABI_WGSL}
 ${CAMERA_UNIFORM_WGSL}
 ${IBL_HELPERS_WGSL}
 ${EM_WGSL}
+${LWIR_HELPER_WGSL}
 
 @group(0) @binding(0) var<uniform> fu: FrameUniforms;
 @group(0) @binding(1) var<storage, read> materials: array<UnifiedMatRow>;
@@ -612,11 +663,15 @@ fn fs_shard(inp: ShardOut) -> @location(0) vec4<f32> {
   let hot_gate = smoothstep(900.0, 1250.0, temp_k);
   col = col + ulg_thermal_emission_lin(temp_k, 0.0) * 0.42 * shard_shade * hot_gate;
   if (fu.em_sensor.z >= 0.5) {
-    let ir_emiss = mix(0.86, 0.30, metallic);
+    let ir_emiss = mix(0.88, 0.34, metallic);
     let t_shard = temp_k + (shard_shade - 0.5) * 70.0;
-    let mapped = em_sensor_map_rgb(col, t_shard, melt_f * 0.3, max(0.0, (temp_k - 1000.0) * 0.0008), 0.0, 0.0);
-    let cool_relief = mix(0.22 + 0.58 * shard_shade * ir_emiss, 1.0, smoothstep(340.0, 750.0, temp_k));
-    col = mapped * cool_relief;
+    if (ulg_is_ir_visor(fu.em_sensor)) {
+      col = ulg_lwir_ironbow(t_shard, ir_emiss) * mix(0.45 + 0.55 * shard_shade, 1.0, smoothstep(420.0, 950.0, temp_k));
+    } else {
+      let mapped = em_sensor_map_rgb(col, t_shard, melt_f * 0.3, max(0.0, (temp_k - 1000.0) * 0.0008), 0.0, 0.0);
+      let cool_relief = mix(0.22 + 0.58 * shard_shade * ir_emiss, 1.0, smoothstep(340.0, 750.0, temp_k));
+      col = mapped * cool_relief;
+    }
   }
   return vec4<f32>(ulg_linear_to_srgb(ulg_aces_filmic(col)), 1.0);
 }
@@ -627,6 +682,7 @@ ${ULG_MATERIAL_PBR_WGSL}
 ${UNIFIED_FLUID_ABI_WGSL}
 ${CAMERA_UNIFORM_WGSL}
 ${EM_WGSL}
+${LWIR_HELPER_WGSL}
 
 @group(0) @binding(0) var<uniform> fu: FrameUniforms;
 @group(0) @binding(1) var<uniform> fgrid: ActiveGridHeader;
@@ -704,7 +760,7 @@ fn fs_vol(inp: VOut) -> @location(0) vec4<f32> {
   let hit = ray_aabb(ro, rd, bmin, bmax);
   if (hit.y <= hit.x) { discard; }
 
-  let px = vec2<i32>(clamp(inp.pos.xy, vec2<f32>(0.0), fu.viewport.xy - vec2<f32>(1.0)));
+  let px = vec2<i32>(clamp(inp.pos.xy, fu.eye_rect.xy, max(fu.eye_rect.xy, fu.eye_rect.zw - vec2<f32>(1.0))));
   let d_val = textureLoad(scene_depth, px, 0);
   var t_max = hit.y;
   if (d_val < 0.99999) {
@@ -770,7 +826,11 @@ fn fs_vol(inp: VOut) -> @location(0) vec4<f32> {
       // Billowing dark charcoal soot shell contrasting bright turbulent tongues
       let sc = mix(vec3<f32>(0.10, 0.09, 0.085), vec3<f32>(0.36, 0.34, 0.32), billow) * smoke * 0.42;
       var src_rgb = em + sc;
-      src_rgb = em_sensor_map_rgb(src_rgb, min(temp_eff, 1850.0), 0.0, hot_f * 0.35, smoke * 0.18, 0.0);
+      if (ulg_is_ir_visor(fu.em_sensor)) {
+        src_rgb = ulg_lwir_ironbow(min(temp_eff, 2100.0), 0.92);
+      } else {
+        src_rgb = em_sensor_map_rgb(src_rgb, min(temp_eff, 1850.0), 0.0, hot_f * 0.35, smoke * 0.18, 0.0);
+      }
       let alpha_s = 1.0 - exp(-density * step_len * 0.26);
       acc_rgb = acc_rgb + trans * src_rgb * alpha_s;
       trans = trans * (1.0 - alpha_s);
@@ -902,7 +962,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
 } = {}) {
   const frameBuf = device.createBuffer({
     label: `${label}-frame-uniform`,
-    size: 640,
+    size: EYE_UNIFORM_STRIDE * 2,
     usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST
   });
 
@@ -926,11 +986,11 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
 
   const shadowMod = device.createShaderModule({ label: `${label}-shadow`, code: SHADOW_WGSL });
   const uniformBgl = device.createBindGroupLayout({
-    entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }]
+    entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 656 } }]
   });
   const uniformBg = device.createBindGroup({
     layout: uniformBgl,
-    entries: [{ binding: 0, resource: { buffer: frameBuf } }]
+    entries: [{ binding: 0, resource: { buffer: frameBuf, size: 656 } }]
   });
   const shadowPipe = device.createRenderPipeline({
     label: `${label}-shadow-pipe`,
@@ -962,7 +1022,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
   const solidMod = device.createShaderModule({ label: `${label}-solid`, code: SOLID_VOXEL_WGSL });
   const solidBgl = device.createBindGroupLayout({
     entries: [
-      { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 656 } },
       { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
       { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
       { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
@@ -990,7 +1050,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
   const solidBg = device.createBindGroup({
     layout: solidBgl,
     entries: [
-      { binding: 0, resource: { buffer: frameBuf } },
+      { binding: 0, resource: { buffer: frameBuf, size: 656 } },
       { binding: 1, resource: { buffer: world.materialBuf } },
       { binding: 2, resource: ibl.view },
       { binding: 3, resource: ibl.sampler },
@@ -1015,7 +1075,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
   const trMod = device.createShaderModule({ label: `${label}-tr-refract`, code: TRANSLUCENT_REFRACT_WGSL });
   const trBgl = device.createBindGroupLayout({
     entries: [
-      { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 656 } },
       { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
       { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
       { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
@@ -1074,7 +1134,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
   const mpmMod = device.createShaderModule({ label: `${label}-mpm-shards`, code: MPM_SHARD_WGSL });
   const mpmBgl = device.createBindGroupLayout({
     entries: [
-      { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 656 } },
       { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
       { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
       { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
@@ -1103,7 +1163,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
   const mpmBg = device.createBindGroup({
     layout: mpmBgl,
     entries: [
-      { binding: 0, resource: { buffer: frameBuf } },
+      { binding: 0, resource: { buffer: frameBuf, size: 656 } },
       { binding: 1, resource: { buffer: world.materialBuf } },
       { binding: 2, resource: { buffer: world.mpmParticlesBuf } },
       { binding: 3, resource: { buffer: world.mpmMetaBuf } },
@@ -1116,7 +1176,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
   const volMod = device.createShaderModule({ label: `${label}-vol`, code: FVM_VOL_WGSL });
   const volBgl = device.createBindGroupLayout({
     entries: [
-      { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 656 } },
       { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
       { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
       { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } }
@@ -1200,7 +1260,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     volBgA = device.createBindGroup({
       layout: volBgl,
       entries: [
-        { binding: 0, resource: { buffer: frameBuf } },
+        { binding: 0, resource: { buffer: frameBuf, size: 656 } },
         { binding: 1, resource: { buffer: world.gridHeaderBuf } },
         { binding: 2, resource: { buffer: world.fluidBufA } },
         { binding: 3, resource: depthView }
@@ -1209,7 +1269,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     volBgB = device.createBindGroup({
       layout: volBgl,
       entries: [
-        { binding: 0, resource: { buffer: frameBuf } },
+        { binding: 0, resource: { buffer: frameBuf, size: 656 } },
         { binding: 1, resource: { buffer: world.gridHeaderBuf } },
         { binding: 2, resource: { buffer: world.fluidBufB } },
         { binding: 3, resource: depthView }
@@ -1230,7 +1290,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
       trBg = device.createBindGroup({
         layout: trBgl,
         entries: [
-          { binding: 0, resource: { buffer: frameBuf } },
+          { binding: 0, resource: { buffer: frameBuf, size: 656 } },
           { binding: 1, resource: { buffer: world.materialBuf } },
           { binding: 2, resource: ibl.view },
           { binding: 3, resource: ibl.sampler },
@@ -1241,7 +1301,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     }
   }
 
-  const uniformF32 = new Float32Array(160);
+  const uniformF32 = new Float32Array(164); // 656 B struct padded into 768 B dynamic eye slots
   const defaultEm = createDefaultEmSensorState();
   let curEmState = defaultEm;
 
@@ -1273,6 +1333,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     groundCol = [0.16, 0.14, 0.12],
     emSensorPreset = null,
     enableShadows = !transparentCanvas,
+    updateShadows = true,
     shadowCenter = null,
     shadowExtent = 44.0,
     opaqueMeshes = [],
@@ -1281,11 +1342,19 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     pointLights = [],
     lineBuffer = null,
     drawMpm = true,
-    drawVolumetric = true
+    drawVolumetric = true,
+    viewport = null,
+    clearTarget = true,
+    uniformSlot = 0
   }) {
     ensureRenderTargets(width, height);
     if (emSensorPreset !== null) setEmSensorPreset(emSensorPreset);
     const emVec = packEmSensorUniformVec4(curEmState);
+    const vx = viewport ? Math.max(0, Math.floor(viewport[0])) : 0;
+    const vy = viewport ? Math.max(0, Math.floor(viewport[1])) : 0;
+    const vw = viewport ? Math.max(1, Math.min(width - vx, Math.floor(viewport[2]))) : width;
+    const vh = viewport ? Math.max(1, Math.min(height - vy, Math.floor(viewport[3]))) : height;
+    const dynOff = (uniformSlot & 1) * EYE_UNIFORM_STRIDE;
 
     // Directional sun orthographic shadow matrix snapped to world texels to eliminate shimmer
     const sl = Math.hypot(sunDir[0], sunDir[1], sunDir[2]) || 1;
@@ -1333,12 +1402,22 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
         uniformF32[to + 0] = 0; uniformF32[to + 1] = 0; uniformF32[to + 2] = 0; uniformF32[to + 3] = 0;
       }
     }
-    device.queue.writeBuffer(frameBuf, 0, uniformF32);
+    uniformF32[160] = vx;
+    uniformF32[161] = vy;
+    uniformF32[162] = vx + vw;
+    uniformF32[163] = vy + vh;
+    device.queue.writeBuffer(frameBuf, dynOff, uniformF32);
 
     const enc = device.createCommandEncoder({ label: `${label}-render` });
+    const applyVp = (p) => {
+      if (viewport) {
+        p.setViewport(vx, vy, vw, vh, 0, 1);
+        p.setScissorRect(vx, vy, vw, vh);
+      }
+    };
 
-    // Pass 0: Directional Shadow Map
-    if (enableShadows && opaqueMeshes.length > 0) {
+    // Pass 0: Directional Shadow Map (shared across stereo eyes when updateShadows=false on right eye)
+    if (enableShadows && updateShadows && opaqueMeshes.length > 0) {
       const shPass = enc.beginRenderPass({
         colorAttachments: [],
         depthStencilAttachment: {
@@ -1349,7 +1428,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
         }
       });
       shPass.setPipeline(shadowPipe);
-      shPass.setBindGroup(0, uniformBg);
+      shPass.setBindGroup(0, uniformBg, [dynOff]);
       for (const m of opaqueMeshes) {
         if (!m || !m.vertexBuf) continue;
         shPass.setVertexBuffer(0, m.vertexBuf);
@@ -1372,27 +1451,28 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     const pass = enc.beginRenderPass({
       colorAttachments: [{
         view: mainTargetView,
-        loadOp: 'clear',
+        loadOp: clearTarget ? 'clear' : 'load',
         storeOp: 'store',
         clearValue: clearColor
       }],
       depthStencilAttachment: {
         view: depthView,
-        depthLoadOp: 'clear',
+        depthLoadOp: clearTarget ? 'clear' : 'load',
         depthStoreOp: 'store',
         depthClearValue: 1.0
       }
     });
+    applyVp(pass);
 
     if (enableSky && !transparentCanvas) {
       pass.setPipeline(skyPipe);
-      pass.setBindGroup(0, uniformBg);
+      pass.setBindGroup(0, uniformBg, [dynOff]);
       pass.draw(3);
     }
 
     if (occluderMeshes.length > 0) {
       pass.setPipeline(occPipe);
-      pass.setBindGroup(0, uniformBg);
+      pass.setBindGroup(0, uniformBg, [dynOff]);
       for (const m of occluderMeshes) {
         if (!m || !m.vertexBuf || m.vertexCount <= 0) continue;
         pass.setVertexBuffer(0, m.vertexBuf);
@@ -1402,7 +1482,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
 
     if (opaqueMeshes.length > 0) {
       pass.setPipeline(solidPipe);
-      pass.setBindGroup(0, solidBg);
+      pass.setBindGroup(0, solidBg, [dynOff]);
       for (const m of opaqueMeshes) {
         if (!m || !m.vertexBuf) continue;
         pass.setVertexBuffer(0, m.vertexBuf);
@@ -1415,17 +1495,19 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
       }
     }
 
-    if (drawMpm && world.mpmCapacity > 0 && physicsWorld.getTelemetry().totalSpawned > 0) {
+    const mpmTelNow = physicsWorld.getTelemetry();
+    const activeInst = Math.min(world.mpmCapacity, Math.max(0, mpmTelNow.activeEstimate || mpmTelNow.totalSpawned || 0));
+    if (drawMpm && activeInst > 0) {
       pass.setPipeline(mpmPipe);
-      pass.setBindGroup(0, mpmBg);
+      pass.setBindGroup(0, mpmBg, [dynOff]);
       pass.setVertexBuffer(0, shardVertBuf);
       pass.setIndexBuffer(shardIdxBuf, 'uint16');
-      pass.drawIndexed(shardGeo.indices.length, world.mpmCapacity);
+      pass.drawIndexed(shardGeo.indices.length, activeInst);
     }
 
     if (lineBuffer && lineBuffer.buffer && lineBuffer.vertexCount > 0) {
       pass.setPipeline(linePipe);
-      pass.setBindGroup(0, uniformBg);
+      pass.setBindGroup(0, uniformBg, [dynOff]);
       pass.setVertexBuffer(0, lineBuffer.buffer);
       pass.draw(lineBuffer.vertexCount);
     }
@@ -1434,14 +1516,15 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     // Pass 2 & 3 (opaque worlds): Blit sceneColor -> swapchain, then draw Beer-Lambert refractive water/glass
     if (!transparentCanvas) {
       const bPass = enc.beginRenderPass({
-        colorAttachments: [{ view: colorView, loadOp: 'clear', storeOp: 'store', clearValue: clearColor }]
+        colorAttachments: [{ view: colorView, loadOp: clearTarget ? 'clear' : 'load', storeOp: 'store', clearValue: clearColor }]
       });
+      applyVp(bPass);
       bPass.setPipeline(blitPipe);
       bPass.setBindGroup(0, blitBg);
       bPass.draw(3);
       if (translucentMeshes.length > 0) {
         bPass.setPipeline(trPipe);
-        bPass.setBindGroup(0, trBg);
+        bPass.setBindGroup(0, trBg, [dynOff]);
         for (const m of translucentMeshes) {
           if (!m || !m.vertexBuf) continue;
           bPass.setVertexBuffer(0, m.vertexBuf);
@@ -1461,13 +1544,44 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
       const vPass = enc.beginRenderPass({
         colorAttachments: [{ view: colorView, loadOp: 'load', storeOp: 'store' }]
       });
+      applyVp(vPass);
       vPass.setPipeline(volPipe);
-      vPass.setBindGroup(0, world.fluidPing === 0 ? volBgA : volBgB);
+      vPass.setBindGroup(0, world.fluidPing === 0 ? volBgA : volBgB, [dynOff]);
       vPass.draw(3);
       vPass.end();
     }
 
     device.queue.submit([enc.finish()]);
+  }
+
+  function renderStereoFrame({ colorView, width, height, left, right, ...shared }) {
+    const halfW = Math.max(1, Math.floor(width * 0.5));
+    renderFrame({
+      ...shared,
+      colorView,
+      width,
+      height,
+      viewProj: left.viewProj,
+      invViewProj: left.invViewProj,
+      cameraPos: left.cameraPos,
+      viewport: [0, 0, halfW, height],
+      clearTarget: true,
+      updateShadows: true,
+      uniformSlot: 0
+    });
+    renderFrame({
+      ...shared,
+      colorView,
+      width,
+      height,
+      viewProj: right.viewProj,
+      invViewProj: right.invViewProj,
+      cameraPos: right.cameraPos,
+      viewport: [halfW, 0, width - halfW, height],
+      clearTarget: false,
+      updateShadows: false,
+      uniformSlot: 1
+    });
   }
 
   function dispose() {
@@ -1482,6 +1596,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
 
   return {
     renderFrame,
+    renderStereoFrame,
     setEmSensorPreset,
     getEmSensorState: () => ({ ...curEmState }),
     dispose,

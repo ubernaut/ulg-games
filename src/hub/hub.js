@@ -1,10 +1,11 @@
 import { initUlgWebGpu } from '../shared/ulgGpuContext.js';
+import { createUlgWebXrManager } from '../shared/ulgWebXr.js';
 
 async function probe() {
   const dot = document.getElementById('gpu-dot');
   const label = document.getElementById('gpu-label');
   const modelStatus = document.getElementById('model-status');
-  const state = { webgpu: false, adapter: null, localModelAvailable: false, localModelBytes: 0 };
+  const state = { webgpu: false, adapter: null, webxr: null, localModelAvailable: false, localModelBytes: 0 };
 
   try {
     const gpu = await initUlgWebGpu({ label: 'ulg-hub-probe', optionalFeatures: ['shader-f16'] });
@@ -14,10 +15,19 @@ async function probe() {
     dot.classList.add('ok');
     const name = gpu.adapterInfo?.description || gpu.adapterInfo?.architecture || gpu.adapterInfo?.vendor || 'WebGPU Ready';
     label.textContent = `WebGPU Ready · ${name}${state.shaderF16 ? ' · f16' : ''}`;
+    try { gpu.device?.destroy?.(); } catch {}
   } catch (err) {
     dot.classList.add('err');
     label.textContent = `WebGPU Error: ${err?.message || err}`;
   }
+
+  try {
+    const xr = createUlgWebXrManager({ mode: 'probe' });
+    state.webxr = await xr.probeSupport();
+    if (state.webgpu) {
+      label.textContent += state.webxr.immersiveVr ? ' · WebXR HMD' : ' · WebXR SBS';
+    }
+  } catch {}
 
   try {
     const res = await fetch('./local-models/Qwen2.5-0.5B.Q4_K_M.gguf', { method: 'HEAD' });

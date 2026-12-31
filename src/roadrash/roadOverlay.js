@@ -204,6 +204,9 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
   }
 
   function reset() {
+    anchorWorld[0] = 0;
+    anchorWorld[1] = 0;
+    anchorWorld[2] = 0;
     physics.clearParticles();
     physics.uploadSolidOccupancy(occGrid);
   }

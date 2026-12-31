@@ -9,14 +9,15 @@ one task in that task's `Acceptance checks` section.
 - `npm run build` succeeds for all 5 entry points (`index.html`, `quake.html`, `voxelcraft.html`, `fortress.html`, `roadrash.html`).
 - `npm run test:e2e` passes all 6 headless Vulkan WebGPU Playwright specs (`hub`, `quake`, `quake-fallback`, `voxelcraft`, `fortress`, `roadrash`) with zero console errors, zero page errors, and zero uncaptured WebGPU errors.
 - `npm run test:videocap` records finalized interactive `.webm` playtests into `test-results/videos/` for all 4 games; videos are visually reviewed via `read_file` (`VideoOptions`) every loop to identify motion, control, HUD, physics, and XR shortfalls.
-- ICC executable verification gates (`architecture-verify`, `test-execution-oracle`, `completion-oracle --oracle ulg-games-suite`, `production-audit`, `guard-diff`, `gate-semantics-audit`, `find-stubbed-prod-paths`) and a read-only adversarial subagent audit run after each loop deploy.
+- ICC executable verification gates (`architecture-verify`, `test-execution-oracle`, `completion-oracle --target ulg-games-suite`, `production-audit`, `guard-diff`, `gate-semantics-audit`, `find-stubbed-prod-paths`) and a read-only adversarial subagent audit run after each loop deploy.
 - External repositories (`/home/cos/projects/ulg`, `/home/cos/projects/peercompute`) and user-owned `plan/plan.md` remain unmodified.
 
-## Latest baseline run (2026-12-30, M22 `7cd5f3c`)
+## Latest baseline run (2026-12-30, Loop 2)
 
-- `npm test`: **22/22 passed** (`780 ms`).
-- `npm run build`: **passed** (`vite v8.4.6`, `527 ms`).
-- `npm run test:e2e`: **6/6 passed** (`50.1 s` at M20, plus targeted M21 `roadrash` `7.0 s` and M22 `voxelcraft` `10.6 s`, `0` errors).
+- `npm test`: **24/24 passed** (`945 ms`, includes 2 WebXR unit tests in `tests/unit/ulgWebXr.test.mjs`).
+- `npm run build`: **passed** (`vite v8.4.6`, `560 ms`).
+- `npm run test:e2e`: **10/10 passed** (`1.7m`, `0` errors; Hub confirmed `webxr.recommendedMode: "stereo-preview"`).
+- `npm run test:videocap`: **4/4 passed** (`50.6s`, `0` errors; all 4 Loop 2 WebM videos watched via `read_file`).
 
 ## Special environments or fixtures
 

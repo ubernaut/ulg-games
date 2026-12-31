@@ -22,7 +22,7 @@ Do not fill this file speculatively.
 
 ## Current state (WebXR)
 
-WebXR support is not yet implemented in `src/shared/`, Hub, or the four demo games.
+Shared `src/shared/ulgWebXr.js` (`probeSupport()`, `enterImmersiveVr()` with `local-floor` + `XRGPUBinding` + `stereo-preview` SBS fallback, `computeStereoEyePoses`, 6DoF input polling with deadzone `0.18` & `30°` snap-turn hysteresis, `injectVirtualInput()`, `mountVrButton()`) and true multi-eye `renderStereoFrame()` in `src/shared/ulgPbrGpuRenderer.js` (2-slot `EYE_UNIFORM_STRIDE = 768` B dynamic-offset `frameBuf`, `eye_rect` clamp, single shared shadow pass on left eye, monotonic LWIR Ironbow false-color IR curve) are LIVE. Hub (`src/hub/hub.js`) probes WebXR and exposes `window.__ULG_HUB__.webxr`. Per-game integration rolls out across Loops 3–6.
 
 ## Target state (WebXR)
 
