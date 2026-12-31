@@ -13,5 +13,5 @@ test('ULG2 Demo Games Hub probes WebGPU + local PeerCompute GGUF endpoint and li
   expect(state.localModelAvailable).toBe(true);
   expect(errors).toEqual([]);
 
-  await page.screenshot({ path: 'test-results/hub-01.png' });
+  await page.screenshot({ path: 'test-results/hub-01-arcade.png' });
 });

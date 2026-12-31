@@ -606,13 +606,18 @@ function R_GetAliasMaterial( paliashdr, entity, hasLighting, playerSkinTexture )
 
 	if ( texture ) {
 
-		const matKey = resolveQuakeEntityMaterialKey( entity?.model?.name || paliashdr?.name || '' );
+		const modelName = String( entity?.model?.name || paliashdr?.name || '' ).toLowerCase();
+		const isViewWeapon = modelName.includes( 'v_' );
+		const matKey = resolveQuakeEntityMaterialKey( modelName );
 		const info = getQuakeMaterialBank().getMaterialInfo( matKey );
 		material = new THREE.MeshStandardMaterial( {
 			map: texture,
+			color: isViewWeapon ? new THREE.Color( 0xd0d6df ) : new THREE.Color( 0xffffff ),
+			bumpMap: isViewWeapon ? getGunmetalBumpMap() : null,
+			bumpScale: isViewWeapon ? 0.85 : 0.0,
 			vertexColors: hasLighting,
-			metalness: info.metallic,
-			roughness: Math.max( 0.14, Math.min( 0.92, info.roughness ) )
+			metalness: isViewWeapon ? 0.76 : info.metallic,
+			roughness: isViewWeapon ? 0.36 : Math.max( 0.14, Math.min( 0.92, info.roughness ) )
 		} );
 		material.userData.ulgMatKey = matKey;
 
@@ -632,6 +637,35 @@ function R_GetAliasMaterial( paliashdr, entity, hasLighting, playerSkinTexture )
 
 	paliashdr._materialCache.set( cacheKey, material );
 	return material;
+
+}
+
+let _sharedGunmetalBump = null;
+function getGunmetalBumpMap() {
+
+	if ( _sharedGunmetalBump ) return _sharedGunmetalBump;
+	const sz = 64;
+	const data = new Uint8Array( sz * sz * 4 );
+	for ( let y = 0; y < sz; y ++ ) {
+
+		for ( let x = 0; x < sz; x ++ ) {
+
+			const streak = Math.sin( y * 1.9 + x * 0.15 ) * 22 + Math.sin( x * 0.7 ) * 8;
+			const noise = ( ( ( x * 374761393 + y * 668265263 ) ^ 0x5bf03635 ) >>> 0 ) % 48;
+			const v = Math.max( 0, Math.min( 255, Math.round( 128 + streak + noise - 24 ) ) );
+			const o = ( y * sz + x ) * 4;
+			data[ o ] = v; data[ o + 1 ] = v; data[ o + 2 ] = v; data[ o + 3 ] = 255;
+
+		}
+
+	}
+
+	const tex = new THREE.DataTexture( data, sz, sz, THREE.RGBAFormat );
+	tex.wrapS = THREE.RepeatWrapping;
+	tex.wrapT = THREE.RepeatWrapping;
+	tex.needsUpdate = true;
+	_sharedGunmetalBump = tex;
+	return tex;
 
 }
 

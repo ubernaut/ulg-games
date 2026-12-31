@@ -5,6 +5,38 @@ import { Sys_Error } from './sys.js';
 import { getQuakeMaterialBank, resolveQuakeTextureMaterialKey } from '../ulgQuakeMaterials.js';
 import { getActiveQuakeDestruction } from '../ulgQuakeDestruction.js';
 
+const _bumpCache = new WeakMap();
+
+function synthesizeBumpFromQuakeTexture( diffuseMap ) {
+
+	if ( ! diffuseMap || ! diffuseMap.image || ! diffuseMap.image.data ) return null;
+	if ( _bumpCache.has( diffuseMap ) ) return _bumpCache.get( diffuseMap );
+	const { width, height, data } = diffuseMap.image;
+	if ( ! width || ! height || data.length < width * height * 4 ) return null;
+	const bump = new Uint8Array( width * height * 4 );
+	for ( let i = 0; i < width * height; i ++ ) {
+
+		const o = i * 4;
+		const lum = Math.min( 255, Math.round( data[ o ] * 0.299 + data[ o + 1 ] * 0.587 + data[ o + 2 ] * 0.114 ) );
+		bump[ o ] = lum;
+		bump[ o + 1 ] = lum;
+		bump[ o + 2 ] = lum;
+		bump[ o + 3 ] = 255;
+
+	}
+
+	const tex = new THREE.DataTexture( bump, width, height, THREE.RGBAFormat );
+	tex.wrapS = diffuseMap.wrapS;
+	tex.wrapT = diffuseMap.wrapT;
+	tex.magFilter = THREE.LinearFilter;
+	tex.minFilter = THREE.LinearMipmapLinearFilter;
+	tex.generateMipmaps = true;
+	tex.needsUpdate = true;
+	_bumpCache.set( diffuseMap, tex );
+	return tex;
+
+}
+
 function createQuakeLightmapMaterial( diffuseMap, lightmapTex, texName = '' ) {
 
 	lightmapTex.channel = 1; // Use uv1 for lightmap coordinates
@@ -13,9 +45,16 @@ function createQuakeLightmapMaterial( diffuseMap, lightmapTex, texName = '' ) {
 	const matKey = resolveQuakeTextureMaterialKey( texName );
 	const info = bank.getMaterialInfo( matKey );
 
-	// Upgrade Quake BSP surfaces to ULG2 Gate 1-2 parameterized MeshPhysicalMaterial
+	const bumpTex = synthesizeBumpFromQuakeTexture( diffuseMap );
+	const isStone = matKey === 'KAlSi3O8' || matKey === 'Al2FeSi4O13' || matKey === 'Ca3SiO5' || matKey === 'FeMgSiO4' || matKey === 'CaCO3';
+	const isMetal = info.metallic > 0.5;
+	const bumpScale = isStone ? 2.6 : ( isMetal ? 1.6 : 0.45 );
+
+	// Upgrade Quake BSP surfaces to ULG2 Gate 1-2 parameterized MeshPhysicalMaterial + micro-bump relief
 	const matOptions = {
 		map: diffuseMap,
+		bumpMap: bumpTex,
+		bumpScale,
 		lightMap: lightmapTex,
 		lightMapIntensity: 2.15,
 		metalness: Math.min( 0.85, info.metallic * 0.85 ),

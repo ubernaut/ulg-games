@@ -32,6 +32,7 @@ import {
   createQuakeUlgOverlay
 } from './ulgQuakeOverlay.js';
 import { createQuakePropsManager } from './ulgQuakeProps.js';
+import { createQuakeDecalManager } from './ulgQuakeDecals.js';
 import { createFallbackSlipgateArena } from './ulgQuakeFallbackArena.js';
 
 const parms = {
@@ -43,7 +44,7 @@ const parms = {
 const VISOR_ORDER = ['vis', 'ir', 'uv', 'xray', 'radio'];
 const VISOR_CSS = {
   vis: 'none',
-  ir: 'contrast(1.35) saturate(1.8) hue-rotate(-32deg) brightness(0.92)',
+  ir: 'grayscale(0.6) sepia(0.85) hue-rotate(195deg) saturate(2.1) contrast(1.3) brightness(0.8)',
   uv: 'contrast(1.35) saturate(1.9) hue-rotate(175deg) brightness(0.95)',
   xray: 'grayscale(1) contrast(1.65) invert(0.85) brightness(0.9)',
   radio: 'sepia(0.8) hue-rotate(155deg) saturate(2.1) contrast(1.25)'
@@ -56,16 +57,16 @@ function installPbrLighting(targetScene, targetRenderer) {
     const pmrem = new THREE.PMREMGenerator(targetRenderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.08).texture;
     targetScene.environment = envTex;
-    targetScene.environmentIntensity = 0.28;
+    targetScene.environmentIntensity = 0.58;
     pmrem.dispose();
   } catch (err) {
     console.warn('[ulg-quake] PMREM env setup skipped:', err?.message || err);
   }
-  const hemi = new THREE.HemisphereLight(0xd4e2f7, 0x3b312a, 0.38);
+  const hemi = new THREE.HemisphereLight(0xd4e2f7, 0x3b312a, 0.44);
   hemi.name = 'ulg_quake_hemi';
   targetScene.add(hemi);
 
-  const dir = new THREE.DirectionalLight(0xfff1dc, 0.45);
+  const dir = new THREE.DirectionalLight(0xfff1dc, 0.58);
   dir.position.set(1, 0.5, 1.5);
   dir.name = 'ulg_quake_sun';
   targetScene.add(dir);
@@ -116,16 +117,21 @@ async function main() {
     });
     setActiveQuakeDestruction(destruction);
 
-    // Try loading full shareware pak0.pak (relative path works on localhost, Tailscale, and hosted copies)
+    const urlParams = new URLSearchParams(window.location.search);
+    const forceFallback = urlParams.get('fallback') === '1';
+
+    // Try loading full shareware pak0.pak unless ?fallback=1 requests the Gothic Slipgate Arena directly
     let pak0 = null;
-    try {
-      Sys_Init();
-      COM_InitArgv(parms.argv);
-      COM_SetLooseFileBasePath('./quake-assets/');
-      Sys_Printf('Loading ./quake-assets/pak0.pak...\n');
-      pak0 = await COM_FetchPak('./quake-assets/pak0.pak', './quake-assets/pak0.pak', setProgress);
-    } catch {
-      pak0 = null;
+    if (!forceFallback) {
+      try {
+        Sys_Init();
+        COM_InitArgv(parms.argv);
+        COM_SetLooseFileBasePath('./quake-assets/');
+        Sys_Printf('Loading ./quake-assets/pak0.pak...\n');
+        pak0 = await COM_FetchPak('./quake-assets/pak0.pak', './quake-assets/pak0.pak', setProgress);
+      } catch {
+        pak0 = null;
+      }
     }
 
     // Attach ULG2 live WebGPU multiphysics overlay before branching into full Quake or fallback arena
@@ -200,21 +206,25 @@ async function main() {
     };
 
     if (!pak0) {
-      // Standalone Slipgate fallback arena (e.g. GitHub Pages where shareware pak0.pak is excluded)
+      // Standalone Gothic-Industrial Slipgate fallback arena (used on GH Pages or ?fallback=1)
       state.fallbackMode = true;
       state.mapName = 'slipgate-arena';
       if (loadingOverlay) loadingOverlay.remove();
       propsManager = createQuakePropsManager({ scene: null, destructionManager: destruction });
+      let decalsManager = null;
       destruction.setCallbacks({
         onCarved(occGrid) { overlay?.physics?.uploadSolidOccupancy(occGrid); },
-        onSpawnDebris({ matKey, positions, velocities, tempK }) {
-          overlay?.physics?.spawnMpmCluster({ positions, velocities, matKeyOrId: matKey, tempK, radiusM: 0.17, damageInit: 0.65 });
+        onSpawnDebris({ matKey, positions, velocities, tempK, radiusM }) {
+          overlay?.physics?.spawnMpmCluster({ positions, velocities, matKeyOrId: matKey, tempK, radiusM: radiusM ?? 0.048, damageInit: 0.65 });
         },
         onBlastFluid(payload) {
           overlay?.physics?.injectBlastAndThermal({ ...payload, impulseScale: 0.00025 });
         },
         onImpact({ posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind }) {
           propsManager?.damagePropsAt(posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind);
+        },
+        onDecal(payload) {
+          decalsManager?.addDecal(payload);
         }
       });
 
@@ -225,6 +235,7 @@ async function main() {
         overlay,
         onVisorCycle: cycleVisor,
         onHudUpdate: ({ dt, originQ, fwd }) => {
+          decalsManager?.update(dt);
           state.frames += 1;
           fpsAccum += dt;
           fpsCount += 1;
@@ -236,13 +247,15 @@ async function main() {
           }
         }
       });
+      decalsManager = createQuakeDecalManager(arena.scene);
       activeWebGlCanvas = arena.renderer.domElement;
       state.triggerTestBlast = arena.fireBlast;
       state.triggerLightningArc = arena.fireLightning;
       state.spawnProps = () => propsManager.spawnShowcasePropsAround(arena.originQ, arena.getForward());
-      state.giveArsenal = () => {};
+      state.giveArsenal = () => arena.setWeapon?.(2);
       state.resetTerrain = () => {
         destruction.restoreTerrain();
+        decalsManager?.clear();
         overlay?.physics?.clearParticles?.();
         propsManager.clearProps();
         propsManager.spawnShowcasePropsAround(arena.originQ, arena.getForward());
@@ -284,15 +297,16 @@ async function main() {
     activeWebGlCanvas = renderer?.domElement || null;
 
     propsManager = createQuakePropsManager({ scene, destructionManager: destruction });
+    const decalsManager = createQuakeDecalManager(scene);
     destruction.setCallbacks({
       onCarved(occGrid) { overlay?.physics?.uploadSolidOccupancy(occGrid); },
-      onSpawnDebris({ matKey, positions, velocities, tempK }) {
+      onSpawnDebris({ matKey, positions, velocities, tempK, radiusM }) {
         overlay?.physics?.spawnMpmCluster({
           positions,
           velocities,
           matKeyOrId: matKey,
           tempK,
-          radiusM: 0.17,
+          radiusM: radiusM ?? 0.048,
           massScale: 1.0,
           damageInit: 0.65
         });
@@ -302,6 +316,9 @@ async function main() {
       },
       onImpact({ posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind }) {
         propsManager?.damagePropsAt(posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind);
+      },
+      onDecal(payload) {
+        decalsManager?.addDecal(payload);
       }
     });
 
@@ -311,7 +328,6 @@ async function main() {
       // Optional menu graphic
     }
 
-    const urlParams = new URLSearchParams(window.location.search);
     const requestedMap = urlParams.get('map') || 'e1m1';
     state.mapName = requestedMap;
     if (mapSelect && [...mapSelect.options].some((o) => o.value === requestedMap)) {
@@ -362,6 +378,7 @@ async function main() {
     const giveArsenal = () => Cbuf_AddText('impulse 9\n');
     const resetTerrain = () => {
       destruction.restoreTerrain();
+      decalsManager.clear();
       overlay?.physics?.clearParticles?.();
       propsManager.clearProps();
       spawnProps();
@@ -420,6 +437,7 @@ async function main() {
       oldtime = newtime;
 
       Host_Frame(dt);
+      decalsManager.update(dt);
 
       const inLevel = Boolean(cl && cl.worldmodel && sv && sv.active);
       if (inLevel && !centeredForMap && state.frames >= 4 && destruction.getStats().registeredSurfaces > 0) {
@@ -427,6 +445,11 @@ async function main() {
         overlay?.recenterPhysicsWindow(r_origin);
         spawnProps();
         state.ready = true;
+      } else if (inLevel && centeredForMap && overlay) {
+        const off = destruction.originOffsetQ;
+        if (Math.hypot(r_origin[0] - off[0], r_origin[1] - off[1]) > 525) {
+          overlay.recenterPhysicsWindow(r_origin);
+        }
       }
 
       if (overlay && inLevel) {

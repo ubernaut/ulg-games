@@ -74,3 +74,42 @@ test('ULG-Quake loads e1m1 with Gate 1-2 PBR materials, live WebGPU destruction,
   const fatalConsole = consoleErrors.filter((e) => !e.includes('favicon') && !e.includes('AudioContext'));
   expect(fatalConsole, `consoleErrors: ${fatalConsole.join('\n')}`).toEqual([]);
 });
+
+test('ULG-Quake Gothic Slipgate Fallback Arena (?fallback=1) renders procedural PBR, fires rockets/lightning & destroys props', async ({ page }) => {
+  const consoleErrors = [];
+  const pageErrors = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+  page.on('pageerror', (err) => pageErrors.push(String(err)));
+
+  await page.goto('/quake.html?fallback=1', { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => Boolean(window.__ULG_QUAKE__ && window.__ULG_QUAKE__.ready), {
+    timeout: 60_000
+  });
+  await page.waitForTimeout(900);
+
+  await page.evaluate(() => {
+    window.__ULG_QUAKE__.triggerLightningArc();
+    window.__ULG_QUAKE__.triggerTestBlast();
+  });
+  await page.waitForTimeout(750);
+
+  const fb = await page.evaluate(() => ({
+    fallbackMode: window.__ULG_QUAKE__.fallbackMode,
+    uncapturedErrors: window.__ULG_QUAKE__.uncapturedErrors,
+    destructionStats: window.__ULG_QUAKE__.destructionStats,
+    propsStats: window.__ULG_QUAKE__.propsStats
+  }));
+  console.log('ULG-Quake Fallback Arena:', JSON.stringify(fb, null, 2));
+
+  expect(fb.fallbackMode).toBe(true);
+  expect(fb.uncapturedErrors).toEqual([]);
+  expect(fb.destructionStats.lightningArcCount).toBeGreaterThanOrEqual(1);
+  expect(fb.propsStats.detonatedProps).toBeGreaterThanOrEqual(1);
+  await page.screenshot({ path: 'test-results/quake-05-fallback-arena.png' });
+
+  expect(pageErrors, `pageErrors: ${pageErrors.join('\n')}`).toEqual([]);
+  const fatalConsole = consoleErrors.filter((e) => !e.includes('favicon') && !e.includes('AudioContext'));
+  expect(fatalConsole, `consoleErrors: ${fatalConsole.join('\n')}`).toEqual([]);
+});

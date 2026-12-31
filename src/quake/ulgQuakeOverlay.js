@@ -66,7 +66,7 @@ export async function createQuakeUlgOverlay({ destructionManager, container = do
     domainMaxM: [halfW, maxH - 2.0, halfD],
     fluidGridDims: [16, 10, 16],
     mpmGridDims: [24, 14, 24],
-    mpmCapacity: 12288,
+    mpmCapacity: 1536,
     occGridDims: QUAKE_OCC_DIMS,
     occCellSizeM: QUAKE_OCC_CELL_M,
     gravityY: -9.81,
@@ -85,14 +85,13 @@ export async function createQuakeUlgOverlay({ destructionManager, container = do
     onCarved(occGrid) {
       physics.uploadSolidOccupancy(occGrid);
     },
-    onSpawnDebris({ matKey, positions, velocities, tempK }) {
-      const matRow = null; void matRow;
+    onSpawnDebris({ matKey, positions, velocities, tempK, radiusM }) {
       physics.spawnMpmCluster({
         positions,
         velocities,
         matKeyOrId: matKey,
         tempK,
-        radiusM: 0.048,
+        radiusM: radiusM ?? 0.048,
         massScale: 1.0,
         damageInit: 0.65
       });

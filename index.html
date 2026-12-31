@@ -25,14 +25,15 @@
     <main class="hub-grid">
       <article class="game-card" data-game="quake">
         <div class="card-accent accent-quake"></div>
+        <img class="card-preview" src="./previews/quake.png" alt="ULG-Quake live WebGPU scene" loading="lazy" />
         <div class="card-body">
           <div class="card-kicker">01 &middot; Ported Engine</div>
           <h2>ULG-Quake</h2>
-          <p>Port of <code>mrdoob/three-quake</code> upgraded with ULG2 Gate 1&ndash;2 PBR materials on every BSP surface, destructible terrain carving live Quake collision, bonded MLS-MPM debris, and FVM blast waves.</p>
+          <p>Port of <code>mrdoob/three-quake</code> upgraded with ULG2 Gate 1&ndash;2 PBR materials, surface bump relief, persistent blast decals, bonded MLS-MPM debris, FVM shockwaves &amp; a Gothic Slipgate arena.</p>
           <ul class="card-specs">
             <li>Real materials: Fe, Cu, Au, KAlSi3O8, C10H14O5, SiO2, H2O</li>
-            <li>Live weapon fracture, melting &amp; crater carving</li>
-            <li>Depth-occluded WebGPU MPM + FVM overlay</li>
+            <li>Live weapon fracture, decals, lightning arcs &amp; crater carving</li>
+            <li>Depth-occluded WebGPU MPM + FVM + FLIR IR visor</li>
           </ul>
           <a class="launch-btn" href="./quake.html?map=e1m1">Launch ULG-Quake</a>
         </div>
@@ -40,14 +41,15 @@
 
       <article class="game-card" data-game="voxelcraft">
         <div class="card-accent accent-craft"></div>
+        <img class="card-preview" src="./previews/voxelcraft.png" alt="ULG-Craft live WebGPU scene" loading="lazy" />
         <div class="card-body">
           <div class="card-kicker">02 &middot; Ground-Up Native WebGPU</div>
           <h2>ULG-Craft</h2>
-          <p>Chunked 3D voxel sandbox built natively on WebGPU Cook&ndash;Torrance GGX PBR with real geological strata, cantilever structural collapse, Stefan melting/freezing, magma quenching, and reactive Gate 2 chemistry.</p>
+          <p>Chunked 3D voxel sandbox built natively on WebGPU Cook&ndash;Torrance GGX PBR with lush biomes, blast furnace smelting, cantilever collapse, volcanic magma vents &amp; reactive Gate 2 chemistry.</p>
           <ul class="card-specs">
-            <li>20 ULG Gate 1&ndash;2 elements &amp; compounds</li>
-            <li>Cantilever stress collapse &rarr; live MLS-MPM rubble</li>
-            <li>Na + H2O reactions, thermal torch &amp; blast charges</li>
+            <li>20 ULG Gate 1&ndash;2 elements &amp; compounds (96&times;48&times;96 world)</li>
+            <li>Held 3D pickaxe, torches &amp; dynamic blackbody point lights</li>
+            <li>Na + H2O reactions, Al + Fe2O3 thermite &amp; day/night shadows</li>
           </ul>
           <a class="launch-btn" href="./voxelcraft.html">Launch ULG-Craft</a>
         </div>
@@ -55,14 +57,15 @@
 
       <article class="game-card" data-game="fortress">
         <div class="card-accent accent-fortress"></div>
+        <img class="card-preview" src="./previews/fortress.png" alt="ULG-Fortress live WebGPU scene" loading="lazy" />
         <div class="card-body">
           <div class="card-kicker">03 &middot; ULG2 + PeerCompute Local AI</div>
           <h2>ULG-Fortress</h2>
-          <p>3D cutaway Dwarf Fortress clone powered by ULG2 roof-span cave-in physics, flowing water/magma, and Gate 2 forge smelting &mdash; with 7 autonomous dwarves driven by real local LLM inference via PeerCompute.</p>
+          <p>3D cutaway Dwarf Fortress clone powered by ULG2 roof-span cave-ins, aquifer floodgates, detailed 3D workshops &amp; 7 autonomous dwarves running PeerCompute local LLM Agent OS.</p>
           <ul class="card-specs">
-            <li>Interactive Z-level cutaway &amp; stress/thermal heatmaps</li>
-            <li>Real cave-ins, aquifers, magma chambers &amp; iron smelting</li>
-            <li>PeerCompute local GGUF/ONNX dwarf cognition &amp; chat</li>
+            <li>Interactive Z-level cutaway, braziers &amp; live speech bubbles</li>
+            <li>Real cave-ins, floodgate sluices, magma &amp; iron smelting</li>
+            <li>PeerCompute Agent OS: memory, goals, plans &amp; dwarf chat</li>
           </ul>
           <a class="launch-btn" href="./fortress.html">Launch ULG-Fortress</a>
         </div>

@@ -6,6 +6,11 @@ resume the project. Do not duplicate task files, commit history, or routine chat
 Add dated entries in reverse chronological order when there is something worth
 preserving.
 
+## 2026-12-30 (M5-M6 dynamic lighting, FLIR fix, Quake decals & Hub previews)
+
+- **M5 (`9708c8c`):** Expanded `FrameUniforms` (`640` B) with 8 dynamic `ulg_pbr_blackbody_point_light` slots, ecological surface tags packed in `ao`, solar/AO FLIR IR radiative contrast and cool-shard metallic/dielectric IR relief (fixing flat yellow blobs), lush Craft biomes with held 3D pickaxe & torches, multi-part 3D Fortress workshops with pillar braziers & speech bubbles, and GH Pages PeerCompute HF streaming fallback.
+- **M6 (ULG-Quake + Hub):** Added persistent surface impact decals & dynamic blast light pool (`src/quake/ulgQuakeDecals.js`) with flush orthogonal surface-plane projection and `decay: 0.65`, `gl_rsurf.js` diffuse-derived micro-bump maps, `gl_mesh.js` brushed-gunmetal viewmodel finish, compact-panel destruction guard keeping giant BSP corridor walls solid (no black void rooms), triangle-rasterized BSP solid occupancy at locked `60 FPS`, removed wireframe crater debug rings & mid-air backing plates, dielectric breakdown arcs on insulators, rebuilt Gothic-Industrial Slipgate Fallback Arena (`?fallback=1`) with `RoomEnvironment` IBL + weapon viewmodels/rockets + `PACK` validator, and wired live preview banners on Arcade Hub (`public/previews/{quake,voxelcraft,fortress}.png`).
+
 ## 2026-12-30 (M1-M4 deep buildout)
 
 - **M1 Shared Engine (`a8db55b`):** Wired ULG2 canonical `createUnifiedLawGraph` scheduler, `sync_solid_to_fvm` sub-stencil solid porosity coupling, 16-probe `sample_fvm_probes` GPU telemetry, GGX prefiltered latlong IBL, `2048x2048` 3x3 PCF soft shadows, triplanar PBR detail, faceted cleavage debris shards, Beer-Lambert refractive water/glass, EM-spectrum visor, and shared mobile touch controls (`src/shared/touchControls.js`).
