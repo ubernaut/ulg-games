@@ -94,6 +94,21 @@ export const FORTRESS_MATERIALS = Object.freeze([
   'SiC'           // 20: Silicon carbide masterwork masonry
 ]);
 
+export const ROADRASH_MATERIALS = Object.freeze([
+  'FeMgSiO4',     // 0: Basalt asphalt road surface
+  'Ca3SiO5',      // 1: Concrete jersey barriers & curbs
+  'C',            // 2: Carbon-black vulcanized rubber tires
+  'Fe',           // 3: Steel bike frame, chains, crowbars, cars & guardrails
+  'Al',           // 4: Aluminum alloy fairings & rims
+  'Ti',           // 5: Titanium exhaust & upgraded forks
+  'C8H18',        // 6: High-octane gasoline / nitro boost fuel
+  'SiO2',         // 7: Shattering automotive windshield glass & sand shoulder
+  'C10H14O5',     // 8: Destructible wooden roadside fences & clubs
+  'Cu',           // 9: Copper electrical / spark trim
+  'H2O',          // 10: Wet road puddles (reduced traction)
+  'Au'            // 11: Gold trophy / exhaust heat-shield trim
+]);
+
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }

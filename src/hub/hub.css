@@ -29,10 +29,10 @@ body {
 .hub-shell {
   max-width: 1180px;
   margin: 0 auto;
-  padding: 36px 24px 28px;
+  padding: 20px 24px 18px;
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 18px;
   min-height: 100vh;
 }
 
@@ -99,7 +99,7 @@ h1 {
 
 .hub-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 20px;
   flex: 1;
 }
@@ -119,7 +119,7 @@ h1 {
 .card-preview {
   display: block;
   width: 100%;
-  height: 158px;
+  height: 126px;
   object-fit: cover;
   border-bottom: 1px solid var(--border);
   background: #0a0d13;
@@ -127,12 +127,13 @@ h1 {
 .accent-quake { background: linear-gradient(90deg, #f97316, #ef4444); }
 .accent-craft { background: linear-gradient(90deg, #22c55e, #06b6d4); }
 .accent-fortress { background: linear-gradient(90deg, #38bdf8, #a78bfa); }
+.accent-rash { background: linear-gradient(90deg, #f59e0b, #ef4444); }
 
 .card-body {
-  padding: 22px;
+  padding: 15px 16px 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   flex: 1;
 }
 
@@ -193,6 +194,7 @@ h1 {
 .game-card[data-game="craft"] .launch-btn,
 .game-card[data-game="voxelcraft"] .launch-btn { background: #4ade80; }
 .game-card[data-game="fortress"] .launch-btn { background: #38bdf8; }
+.game-card[data-game="roadrash"] .launch-btn { background: #fbbf24; }
 
 .hub-footer {
   display: flex;

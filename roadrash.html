@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ULG-Rash — Combat Motorcycle Physics &amp; WebGPU Multiphysics</title>
+  <link rel="stylesheet" href="./src/roadrash/roadrash.css" />
+</head>
+<body>
+  <div id="rash-root"></div>
+
+  <div id="rash-banner" class="rash-banner"></div>
+  <div id="rash-hint" class="rash-hint">W/↑ Gas · S/↓ Brake · A/D Steer · Space/LMB Strike · K/RMB Kick · Shift Nitro · V Visor</div>
+
+  <div id="ulg-hud" class="rash-hud">
+    <div class="hud-head">
+      <span class="hud-badge">ULG2-RASH</span>
+      <a href="./index.html" class="hud-link">Hub</a>
+      <button id="hud-toggle" class="hud-btn-mini" title="Collapse/Expand">_</button>
+    </div>
+    <div id="hud-body" class="hud-body">
+      <div class="hud-section">
+        <div class="hud-label">Highway &amp; Traction (Gate 1&ndash;2)</div>
+        <div id="rash-surface-readout" class="hud-mono">FeMgSiO4 asphalt · μ=0.92</div>
+      </div>
+      <div class="hud-section">
+        <div class="hud-label">ULG2 WebGPU Physics</div>
+        <div id="rash-phys-readout" class="hud-mono">Initializing...</div>
+      </div>
+      <div class="hud-section hud-actions">
+        <select id="track-select" class="hud-select">
+          <option value="pacific">Pacific Coast Highway</option>
+          <option value="sierra">Sierra Nevada Pass</option>
+          <option value="redwood">Redwood Highway</option>
+        </select>
+        <div class="hud-btn-row">
+          <button id="btn-garage" class="hud-btn">Garage ($)</button>
+          <button id="btn-nitro" class="hud-btn hud-btn-accent">Nitro Boost</button>
+        </div>
+        <div class="hud-btn-row">
+          <button id="btn-visor" class="hud-btn">Visor: VIS</button>
+          <button id="btn-reset" class="hud-btn">Restart Race</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Classic Road Rash Bottom Instrument Cluster -->
+  <div id="rash-dash" class="rash-dash">
+    <div class="dash-cell dash-pos">
+      <div class="dash-k">POS</div>
+      <div class="dash-v" id="dash-pos">8 / 12</div>
+      <div class="dash-sub" id="dash-dist">2.80 mi</div>
+    </div>
+    <div class="dash-cell dash-speed">
+      <div class="dash-speed-num"><span id="dash-mph">0</span><small>MPH</small></div>
+      <div class="dash-bar"><div id="dash-rpm-fill" class="dash-bar-fill rpm"></div></div>
+      <div class="dash-sub" id="dash-gear">N · C8H18 NITRO</div>
+      <div class="dash-bar thin"><div id="dash-nitro-fill" class="dash-bar-fill nitro"></div></div>
+    </div>
+    <div class="dash-cell dash-vitals">
+      <div class="vital-row"><span>STAM</span><div class="dash-bar"><div id="dash-stam-fill" class="dash-bar-fill stam"></div></div></div>
+      <div class="vital-row"><span>BIKE</span><div class="dash-bar"><div id="dash-bike-fill" class="dash-bar-fill bike"></div></div></div>
+      <div class="vital-row rival-row" id="rival-row" style="opacity:0.25"><span id="rival-name">RIVAL</span><div class="dash-bar"><div id="dash-rival-fill" class="dash-bar-fill rival"></div></div></div>
+    </div>
+    <div class="dash-cell dash-gear">
+      <div class="dash-k">WEAPON</div>
+      <div class="dash-weapon" id="dash-weapon">FIST</div>
+      <div class="dash-cash" id="dash-cash">$250</div>
+    </div>
+  </div>
+
+  <!-- Bike & Weapon Garage Modal -->
+  <div id="rash-garage" class="rash-modal hidden">
+    <div class="garage-card">
+      <div class="garage-head">
+        <span>Bike Shop &amp; Weapons</span>
+        <span id="garage-cash" class="garage-cash">$250</span>
+        <button id="btn-garage-close" class="hud-btn-mini">×</button>
+      </div>
+      <div id="garage-body" class="garage-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/roadrash/main.js"></script>
+</body>
+</html>

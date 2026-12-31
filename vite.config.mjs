@@ -8,7 +8,8 @@ const candidateEntries = {
   index: resolve(repoRoot, 'index.html'),
   quake: resolve(repoRoot, 'quake.html'),
   voxelcraft: resolve(repoRoot, 'voxelcraft.html'),
-  fortress: resolve(repoRoot, 'fortress.html')
+  fortress: resolve(repoRoot, 'fortress.html'),
+  roadrash: resolve(repoRoot, 'roadrash.html')
 };
 const activeBuildInputs = Object.fromEntries(
   Object.entries(candidateEntries).filter(([, p]) => existsSync(p))
