@@ -33,6 +33,7 @@ import {
 } from './ulgQuakeOverlay.js';
 import { createQuakePropsManager } from './ulgQuakeProps.js';
 import { createQuakeDecalManager } from './ulgQuakeDecals.js';
+import { createQuakeVfxManager } from './ulgQuakeVfx.js';
 import { createFallbackSlipgateArena } from './ulgQuakeFallbackArena.js';
 
 const parms = {
@@ -244,6 +245,7 @@ async function main() {
       if (loadingOverlay) loadingOverlay.remove();
       propsManager = createQuakePropsManager({ scene: null, destructionManager: destruction });
       let decalsManager = null;
+      let vfxManager = null;
       destruction.setCallbacks({
         onCarved(occGrid) { overlay?.physics?.uploadSolidOccupancy(occGrid); },
         onSpawnDebris({ matKey, positions, velocities, tempK, radiusM }) {
@@ -254,6 +256,11 @@ async function main() {
         },
         onImpact({ posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind }) {
           propsManager?.damagePropsAt(posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind);
+          if (weaponKind === 'explosion' || weaponKind === 'lightning') {
+            vfxManager?.spawnExplosionVfx(posQ, radiusQ, weaponKind);
+          } else {
+            vfxManager?.spawnSparkBurst(posQ, [0, 0, 1], 0xffcc66, 4);
+          }
         },
         onDecal(payload) {
           decalsManager?.addDecal(payload);
@@ -268,6 +275,7 @@ async function main() {
         onVisorCycle: cycleVisor,
         onHudUpdate: ({ dt, originQ, fwd }) => {
           decalsManager?.update(dt);
+          vfxManager?.update(dt);
           state.frames += 1;
           fpsAccum += dt;
           fpsCount += 1;
@@ -280,6 +288,7 @@ async function main() {
         }
       });
       decalsManager = createQuakeDecalManager(arena.scene);
+      vfxManager = createQuakeVfxManager(arena.scene);
       activeWebGlCanvas = arena.renderer.domElement;
       state.triggerTestBlast = arena.fireBlast;
       state.triggerLightningArc = arena.fireLightning;
@@ -288,6 +297,7 @@ async function main() {
       state.resetTerrain = () => {
         destruction.restoreTerrain();
         decalsManager?.clear();
+        vfxManager?.clear();
         overlay?.physics?.clearParticles?.();
         propsManager.clearProps();
         propsManager.spawnShowcasePropsAround(arena.originQ, arena.getForward());
@@ -330,6 +340,7 @@ async function main() {
 
     propsManager = createQuakePropsManager({ scene, destructionManager: destruction });
     const decalsManager = createQuakeDecalManager(scene);
+    const vfxManager = createQuakeVfxManager(scene);
     destruction.setCallbacks({
       onCarved(occGrid) { overlay?.physics?.uploadSolidOccupancy(occGrid); },
       onSpawnDebris({ matKey, positions, velocities, tempK, radiusM }) {
@@ -348,6 +359,11 @@ async function main() {
       },
       onImpact({ posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind }) {
         propsManager?.damagePropsAt(posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind);
+        if (weaponKind === 'explosion' || weaponKind === 'lightning') {
+          vfxManager.spawnExplosionVfx(posQ, radiusQ, weaponKind);
+        } else {
+          vfxManager.spawnSparkBurst(posQ, [0, 0, 1], 0xffcc66, 4);
+        }
       },
       onDecal(payload) {
         decalsManager?.addDecal(payload);
@@ -411,6 +427,7 @@ async function main() {
     const resetTerrain = () => {
       destruction.restoreTerrain();
       decalsManager.clear();
+      vfxManager.clear();
       overlay?.physics?.clearParticles?.();
       propsManager.clearProps();
       spawnProps();
@@ -482,6 +499,7 @@ async function main() {
 
       Host_Frame(dt);
       decalsManager.update(dt);
+      vfxManager.update(dt);
 
       const inLevel = Boolean(cl && cl.worldmodel && sv && sv.active);
       if (inLevel && !centeredForMap && state.frames >= 4 && destruction.getStats().registeredSurfaces > 0) {

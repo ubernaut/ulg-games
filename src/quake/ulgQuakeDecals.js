@@ -137,8 +137,8 @@ export function createQuakeDecalManager(scene) {
     let map = tex.blastColor;
     let emissiveMap = tex.blastEmissive;
     let emissiveColor = 0xff6a14;
-    let baseEmissive = 2.6;
-    let coolDurationS = 7.5;
+    let baseEmissive = 1.45;
+    let coolDurationS = 3.2;
     let size = Math.max(46, Math.min(130, radiusQ * 1.15));
 
     if (weaponKind === 'bullet') {

@@ -653,6 +653,38 @@ fn ray_aabb(ro: vec3<f32>, rd: vec3<f32>, bmin: vec3<f32>, bmax: vec3<f32>) -> v
   return vec2<f32>(max(0.0, tmin), tmax);
 }
 
+fn hash31_v(p: vec3<f32>) -> f32 {
+  var q = fract(p * 0.1031);
+  q = q + dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+
+fn vnoise3_v(p: vec3<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let c000 = hash31_v(i + vec3<f32>(0.0, 0.0, 0.0));
+  let c100 = hash31_v(i + vec3<f32>(1.0, 0.0, 0.0));
+  let c010 = hash31_v(i + vec3<f32>(0.0, 1.0, 0.0));
+  let c110 = hash31_v(i + vec3<f32>(1.0, 1.0, 0.0));
+  let c001 = hash31_v(i + vec3<f32>(0.0, 0.0, 1.0));
+  let c101 = hash31_v(i + vec3<f32>(1.0, 0.0, 1.0));
+  let c011 = hash31_v(i + vec3<f32>(0.0, 1.0, 1.0));
+  let c111 = hash31_v(i + vec3<f32>(1.0, 1.0, 1.0));
+  return mix(
+    mix(mix(c000, c100, u.x), mix(c010, c110, u.x), u.y),
+    mix(mix(c001, c101, u.x), mix(c011, c111, u.x), u.y),
+    u.z
+  );
+}
+
+fn fbm3_vol(p: vec3<f32>) -> f32 {
+  var v = vnoise3_v(p) * 0.58;
+  v = v + vnoise3_v(p * 2.13 + vec3<f32>(4.1, 7.3, 2.9)) * 0.28;
+  v = v + vnoise3_v(p * 4.27 + vec3<f32>(11.2, 1.7, 9.4)) * 0.14;
+  return v;
+}
+
 @fragment
 fn fs_vol(inp: VOut) -> @location(0) vec4<f32> {
   if (fu.ground_col.w <= 0.001) { discard; }
@@ -713,25 +745,32 @@ fn fs_vol(inp: VOut) -> @location(0) vec4<f32> {
       }
     }
 
+    if (temp_k < 410.0 && smoke_acc < 0.08) { continue; }
     let edge_lo = (wp - bmin) / max(vec3<f32>(0.2), fgrid.spacing_g.xyz * 2.2);
     let edge_hi = (bmax - wp) / max(vec3<f32>(0.2), fgrid.spacing_g.xyz * 2.2);
     let edge_fade = pow(clamp(min(min(edge_lo.x, edge_lo.y), min(edge_lo.z, min(edge_hi.x, min(edge_hi.y, edge_hi.z)))), 0.0, 1.0), 1.6);
 
-    let smoke = smoothstep(0.18, 1.15, smoke_acc) * edge_fade;
-    let hot_f = smoothstep(520.0, 1450.0, temp_k) * edge_fade;
-    let density = (smoke * 0.20 + hot_f * 0.55) * fu.ground_col.w;
+    let turb = fbm3_vol(wp * 0.72 - vec3<f32>(0.0, fu.cam_pos_time.w * 1.45, 0.0));
+    let billow = smoothstep(0.24, 0.88, turb);
+    let temp_eff = temp_k * (0.62 + 0.78 * turb);
+    let smoke = smoothstep(0.14, 1.05, smoke_acc + (temp_k - 390.0) * 0.0014 * (1.0 - billow)) * (0.55 + 0.65 * billow) * edge_fade;
+    let hot_f = smoothstep(540.0, 1380.0, temp_eff) * (0.45 + 0.75 * billow) * edge_fade;
+    let density = (smoke * 0.28 + hot_f * 0.68) * fu.ground_col.w;
     if (density > 0.01) {
-      let em = ulg_planck_emission_lin(min(max(temp_k, 900.0), 2600.0)) * hot_f * 0.95;
-      let sc = vec3<f32>(0.45, 0.44, 0.42) * smoke * 0.22;
+      let em_t = clamp(temp_eff * 1.18, 920.0, 2850.0);
+      let core_tint = mix(vec3<f32>(1.0, 0.42, 0.08), vec3<f32>(1.0, 0.92, 0.56), smoothstep(1150.0, 2200.0, temp_eff));
+      let em = ulg_planck_emission_lin(em_t) * core_tint * hot_f * 1.15;
+      // Billowing dark charcoal soot shell contrasting bright turbulent tongues
+      let sc = mix(vec3<f32>(0.10, 0.09, 0.085), vec3<f32>(0.36, 0.34, 0.32), billow) * smoke * 0.42;
       var src_rgb = em + sc;
-      src_rgb = em_sensor_map_rgb(src_rgb, min(temp_k, 1600.0), 0.0, hot_f * 0.3, smoke * 0.15, 0.0);
-      let alpha_s = 1.0 - exp(-density * step_len * 0.22);
+      src_rgb = em_sensor_map_rgb(src_rgb, min(temp_eff, 1850.0), 0.0, hot_f * 0.35, smoke * 0.18, 0.0);
+      let alpha_s = 1.0 - exp(-density * step_len * 0.26);
       acc_rgb = acc_rgb + trans * src_rgb * alpha_s;
       trans = trans * (1.0 - alpha_s);
-      if (trans < 0.12) { break; }
+      if (trans < 0.08) { break; }
     }
   }
-  let alpha = clamp(1.0 - trans, 0.0, 0.65);
+  let alpha = clamp(1.0 - trans, 0.0, 0.78);
   if (alpha < 0.01) { discard; }
   return vec4<f32>(ulg_linear_to_srgb(ulg_aces_filmic(acc_rgb)), alpha);
 }
