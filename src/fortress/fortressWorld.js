@@ -598,6 +598,26 @@ export function createFortressWorld({ seed = 9001 } = {}) {
     return best;
   }
 
+  const stockpiles = {
+    oreFe: 4,
+    oreCu: 3,
+    oreAu: 1,
+    stone: 12,
+    wood: 8,
+    coal: 6,
+    ingotsFe: 2,
+    ingotsCu: 1,
+    aleBarrels: 4,
+    forgedArms: 1
+  };
+  function addStockpile(key, delta) {
+    if (key in stockpiles) {
+      stockpiles[key] = Math.max(0, stockpiles[key] + delta);
+      return stockpiles[key];
+    }
+    return 0;
+  }
+
   generate();
   evaluateCaveInStress({ collapse: false });
 
@@ -610,6 +630,8 @@ export function createFortressWorld({ seed = 9001 } = {}) {
     desig,
     stairs,
     looseItems,
+    stockpiles,
+    addStockpile,
     workshops,
     floodgateCells,
     get floodgateOpen() { return floodgateOpen; },

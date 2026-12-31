@@ -35,6 +35,9 @@ test('Fortress M4 generates 44x24x44 multi-Z world with workshops, stairwell, fl
   assert.ok(coal > 30, `expected coal seams, got ${coal}`);
   assert.ok(wood > 10, `expected timber grove, got ${wood}`);
   assert.ok(w.findDesignations(DESIG_MINE).length >= 4, 'starter mine designations');
+  assert.ok(w.stockpiles.oreFe >= 1 && w.stockpiles.aleBarrels >= 1);
+  assert.equal(w.addStockpile('oreFe', -999), 0, 'addStockpile clamps at 0');
+  assert.equal(w.addStockpile('ingotsFe', 3), 5, 'addStockpile increments cleanly');
 });
 
 test('3D A* pathfinder routes dwarves vertically across stairwell between Great Hall and Deep Mine', () => {
@@ -86,6 +89,7 @@ test('PeerCompute prompt builder, nested-JSON speech sanitizer, GoalPlan & Resid
     nearestOre: 'Fe2O3@(30,10,18)',
     looseItemsCount: 4,
     smelterReady: true,
+    stockpiles: { oreFe: 4, ingotsFe: 2, aleBarrels: 4, forgedArms: 1, coal: 6, wood: 8 },
     hazards: ['roof_stress'],
     recentEvent: 'Roof creaking!'
   };
@@ -99,6 +103,7 @@ test('PeerCompute prompt builder, nested-JSON speech sanitizer, GoalPlan & Resid
   assert.ok(system.includes('Urist Stonebreaker'));
   assert.ok(user.includes('DANGER_CAVE_IN!'));
   assert.ok(user.includes('ActiveGoal: Brace north roof'));
+  assert.ok(user.includes('Stockpiles: oreFe=4'));
   assert.ok(user.includes('Braced the north hall.'));
 
   const nestedLeak = '{"action":"REST","thought":"tired","speech":"{\\"action\\":\\"REST\\",\\"thought\\":\\"loop\\",\\"speech\\":\\"Taking a breather by the anvil!\\"}"}';

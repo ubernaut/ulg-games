@@ -171,6 +171,10 @@ export function buildDwarfPrompt({
     `NearbyOre: ${perception.nearestOre || 'none'} | LooseItems: ${perception.looseItemsCount} | SmelterReady: ${perception.smelterReady ? 'yes' : 'no'}`,
     `Hazards: ${perception.hazards.length ? perception.hazards.join(',') : 'none'}`
   ];
+  if (perception.stockpiles) {
+    const sp = perception.stockpiles;
+    lines.push(`Stockpiles: oreFe=${sp.oreFe}, ingotsFe=${sp.ingotsFe}, ale=${sp.aleBarrels}, arms=${sp.forgedArms}, coal=${sp.coal}, wood=${sp.wood}`);
+  }
   if (activeGoalText) {
     lines.push(`ActiveGoal: ${activeGoalText}`);
   }

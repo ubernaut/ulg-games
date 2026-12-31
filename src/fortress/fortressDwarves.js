@@ -77,6 +77,7 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
       nearestOre: world.findNearestOre(d.pos),
       looseItemsCount: world.looseItems.length,
       smelterReady: world.getTemp(...world.smelterPos) > 600,
+      stockpiles: world.stockpiles ? { ...world.stockpiles } : null,
       hazards,
       recentEvent: pStats.recentEvents.at(-1) || ''
     };
@@ -237,6 +238,7 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
     for (const d of dwarves) {
       d.energy = Math.max(15, d.energy - dtS * 0.25);
       d.thirst = Math.max(15, d.thirst - dtS * 0.30);
+      if (d.thirst < 35 || d.energy < 35) d.mood = Math.max(20, d.mood - dtS * 0.08);
       d.animPhase += dtS * 5.2;
 
       if (d.path && d.path.length > 0) {
@@ -290,13 +292,24 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
       } else if (d.currentAction === 'SMELT') {
         fortressPhysics.stokeSmelter(Math.random() > 0.4 ? 'Fe' : 'Cu');
       } else if (d.currentAction === 'CRAFT') {
-        fortressPhysics.craftAtWorkshop(d.role === 'Mason' ? 'mason' : (d.role === 'Woodcutter' ? 'carpenter' : 'forge'), d.matKey);
+        const wsKind = d.role === 'Mason' ? 'mason' : (d.role === 'Woodcutter' ? 'carpenter' : 'forge');
+        fortressPhysics.craftAtWorkshop(wsKind, d.matKey);
+        if (wsKind === 'forge') {
+          d.mood = Math.min(100, d.mood + 12);
+          onLog?.(`[FORGE] ${d.name} forged a Masterwork Steel arm!`);
+        }
       } else if (d.currentAction === 'BREW') {
         fortressPhysics.craftAtWorkshop('brewery', 'Cu');
       } else if (d.currentAction === 'PULL_LEVER') {
         fortressPhysics.toggleFloodgate();
       } else if (d.currentAction === 'DRINK') {
-        d.thirst = Math.min(100, d.thirst + 35);
+        if (world.stockpiles?.aleBarrels > 0) {
+          world.addStockpile('aleBarrels', -1);
+          d.thirst = Math.min(100, d.thirst + 35);
+          d.mood = Math.min(100, d.mood + 10);
+        } else {
+          d.thirst = Math.min(100, d.thirst + 18);
+        }
       } else if (d.currentAction === 'REST') {
         d.energy = Math.min(100, d.energy + 40);
       } else if (d.currentAction === 'HAUL') {
@@ -308,6 +321,8 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
           assignGoalForAction(d, 'HAUL');
           continue;
         } else if (d.carrying) {
+          const spMap = { Fe2O3: 'oreFe', Cu: 'oreCu', Au: 'oreAu', C: 'coal', C10H14O5: 'wood' };
+          world.addStockpile?.(spMap[d.carrying] || 'stone', 1);
           world.addLooseItem(world.stockpilePos[0] + (Math.random() - 0.5) * 1.6, 10, world.stockpilePos[2] + (Math.random() - 0.5) * 1.6, d.carrying, 'stored');
           d.carrying = null;
         }

@@ -185,6 +185,30 @@ html, body {
   color: #38bdf8;
   opacity: 0.9;
 }
+.dwarf-vitals {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin-top: 2px;
+}
+.dv-item {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font: 700 8px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #94a3b8;
+}
+.dv-track {
+  flex: 1;
+  height: 3.5px;
+  border-radius: 2px;
+  background: rgba(30, 41, 59, 0.95);
+  overflow: hidden;
+}
+.dv-fill { height: 100%; }
+.dv-fill.e { background: #4ade80; }
+.dv-fill.t { background: #38bdf8; }
+.dv-fill.m { background: #fbbf24; }
 
 .chat-row {
   display: flex;

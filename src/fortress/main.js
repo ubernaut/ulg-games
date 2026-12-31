@@ -31,6 +31,7 @@ async function main() {
   const zValEl = document.getElementById('z-val');
   const zSlider = document.getElementById('z-slider');
   const fortPhysEl = document.getElementById('fort-phys');
+  const stockpileEl = document.getElementById('stockpile-strip');
   const aiPillEl = document.getElementById('ai-pill');
   const aiStatsEl = document.getElementById('ai-stats');
   const modelSelect = document.getElementById('model-select');
@@ -64,6 +65,7 @@ async function main() {
     selectedDwarf: 0,
     brainStats: null,
     physicsStats: null,
+    stockpiles: null,
     dwarves: [],
     fps: 0,
     frames: 0,
@@ -316,6 +318,11 @@ async function main() {
           `<div class="dwarf-top"><span>${d.name}</span><span>${d.role}</span></div>` +
           `<div class="dwarf-act">${d.currentAction} · ${d.statusText}</div>` +
           goalBadge +
+          `<div class="dwarf-vitals">` +
+            `<div class="dv-item">E<div class="dv-track"><div class="dv-fill e" style="width:${Math.round(d.energy)}%"></div></div></div>` +
+            `<div class="dv-item">T<div class="dv-track"><div class="dv-fill t" style="width:${Math.round(d.thirst)}%"></div></div></div>` +
+            `<div class="dv-item">M<div class="dv-track"><div class="dv-fill m" style="width:${Math.round(d.mood)}%"></div></div></div>` +
+          `</div>` +
           `<div class="dwarf-thought">${d.speech ? `"${d.speech}"` : d.thought}</div>`;
         card.addEventListener('click', () => {
           state.selectedDwarf = idx;
@@ -447,7 +454,14 @@ async function main() {
         const pStats = fortPhys.getStats();
         state.brainStats = bStats;
         state.physicsStats = pStats;
+        state.stockpiles = { ...world.stockpiles };
         state.uncapturedErrors = gpu.uncapturedErrors;
+        if (stockpileEl) {
+          const sp = world.stockpiles;
+          stockpileEl.textContent =
+            `FeOre:${sp.oreFe} Ingots:${sp.ingotsFe} Ale:${sp.aleBarrels}\n` +
+            `Arms:${sp.forgedArms} Wood:${sp.wood} Stone:${sp.stone}`;
+        }
 
         const mpmAct = pStats.telemetry?.mpm?.activeCount || pStats.telemetry?.activeEstimate || 0;
         const fvmT = Math.max(pStats.telemetry?.fvm?.peakTempK || 293, pStats.telemetry?.fvm?.maxTempK || 293);

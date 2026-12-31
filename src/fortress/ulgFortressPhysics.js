@@ -161,6 +161,13 @@ export function createFortressPhysics(device, world) {
       peakPressurePa: 2.8e5,
       heatJ: 6.2e6
     });
+    if (oreMatKey === 'Fe') {
+      if (world.stockpiles?.oreFe > 0) world.addStockpile('oreFe', -1);
+      world.addStockpile?.('ingotsFe', 1);
+    } else if (oreMatKey === 'Cu') {
+      if (world.stockpiles?.oreCu > 0) world.addStockpile('oreCu', -1);
+      world.addStockpile?.('ingotsCu', 1);
+    }
     world.addLooseItem(sx - 1.2, sy, sz + 1.0, oreMatKey, 'ingot');
     smeltedIngots += 1;
     pushEvent(`Smelted ${oreMatKey} ingot at ${Math.round(targetTemp)} K (above ULG T_melt=${Math.round(matInfo.tMelt)} K)!`);
@@ -171,10 +178,19 @@ export function createFortressPhysics(device, world) {
     const [wx, wy, wz] = ws.pos;
     if (kind === 'brewery') {
       brewedAle += 1;
+      world.addStockpile?.('aleBarrels', 1);
       spawnRubble(wx, wy + 0.8, wz, 'H2O', 298.0, 5, 1.5);
       pushEvent(`Brewed dwarven ale barrel at Copper Brewery (${wx},${wz})!`);
     } else {
       craftedGoods += 1;
+      if (kind === 'forge') {
+        if (world.stockpiles?.ingotsFe > 0) world.addStockpile('ingotsFe', -1);
+        world.addStockpile?.('forgedArms', 1);
+      } else if (kind === 'mason' && world.stockpiles?.stone > 0) {
+        world.addStockpile('stone', -1);
+      } else if (kind === 'carpenter' && world.stockpiles?.wood > 0) {
+        world.addStockpile('wood', -1);
+      }
       spawnRubble(wx, wy + 0.8, wz, matKey, kind === 'forge' ? 920.0 : 300.0, 6, 1.4);
       world.addLooseItem(wx + 0.5, wy, wz + 1.0, matKey, 'good');
       pushEvent(`Crafted ${matKey} masterwork at ${ws.label} (${wx},${wz})!`);
