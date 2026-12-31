@@ -339,11 +339,18 @@ fn fs_solid(inp: VOut) -> @location(0) vec4<f32> {
     let speck = hash21(floor(vec2<f32>(ash_u * 4.0 + row_y, ash_v * 4.0)) + seed_off);
     albedo_lin = clamp(base_rgb * (0.76 + 0.18 * fine + 0.10 * speck) * mix(0.46, 1.0, mortar), vec3<f32>(0.02), vec3<f32>(0.92));
     roughness = clamp(base_rough + (1.0 - mortar) * 0.15, 0.25, 0.96);
-  } else if (surface_tag > 4.5) {
-    // Tag 5: Fracture / Mining Crack Overlay
+  } else if (surface_tag > 4.5 && surface_tag < 5.5) {
+    // Tag 5: Moderate Mining Crack Overlay
     let ridge = abs(fbm2(inp.uv * 5.2 + seed_off) - 0.5) * 2.0;
-    let crack = smoothstep(0.03, 0.16, ridge);
+    let crack = smoothstep(0.03, 0.14, ridge);
     albedo_lin = albedo_lin * mix(0.18, 1.0, crack);
+  } else if (surface_tag >= 5.5) {
+    // Tag 6: Heavy Near-Break Shatter Web
+    let r1 = abs(fbm2(inp.uv * 5.2 + seed_off) - 0.5) * 2.0;
+    let uv_rot = vec2<f32>(inp.uv.x * 0.7 - inp.uv.y * 0.7, inp.uv.x * 0.7 + inp.uv.y * 0.7);
+    let r2 = abs(fbm2(uv_rot * 6.8 + seed_off * 1.7) - 0.5) * 2.0;
+    let crack = min(smoothstep(0.05, 0.22, r1), smoothstep(0.05, 0.20, r2));
+    albedo_lin = albedo_lin * mix(0.08, 1.0, crack);
   }
 
   // Ice vs liquid visual shift for frozen H2O below ULG T_melt

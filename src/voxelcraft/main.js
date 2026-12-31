@@ -12,6 +12,7 @@ import { HOTBAR_MATERIAL_KEYS, createVoxelCraftWorld } from './voxelWorld.js';
 import { createCraftPhysics } from './ulgCraftPhysics.js';
 import { createPlayerController } from './playerController.js';
 import { createVoxelRenderer } from './voxelRenderer.js';
+import { createCraftAudio } from './craftAudio.js';
 
 const VISOR_ORDER = ['vis', 'ir', 'uv', 'xray', 'radio'];
 const SUN_STOPS = [0.34, 0.72, 0.04]; // Day, Sunset, Night
@@ -27,6 +28,13 @@ async function main() {
   const btnVisor = document.getElementById('btn-visor');
   const btnTool = document.getElementById('btn-tool');
   const btnSun = document.getElementById('btn-sun');
+  const btnAudio = document.getElementById('btn-audio');
+  const mineBar = document.getElementById('mine-bar');
+  const mineBarFill = document.getElementById('mine-bar-fill');
+  const toolBarLabel = document.getElementById('tool-bar-label');
+  const toolBarFill = document.getElementById('tool-bar-fill');
+  const toolBarPct = document.getElementById('tool-bar-pct');
+  const audio = createCraftAudio();
 
   const state = {
     ready: false,
@@ -51,7 +59,9 @@ async function main() {
     craftPickaxe: null,
     getInventory: null,
     getBiome: null,
-    placeTorch: null
+    placeTorch: null,
+    audioMuted: false,
+    toggleAudio: null
   };
   window.__ULG_CRAFT__ = state;
 
@@ -195,12 +205,14 @@ async function main() {
       physics.placeBlock(53, 20, 45, 'Na');
       // Also wake water flow by carving a tiny notch beside the furnace pier
       physics.mineBlock(49, 20, 49, { instant: true });
+      audio.playReaction('na_h2o');
       renderHotbar();
       return physics.getStats();
     };
 
     const triggerThermiteDemo = () => {
       const rxn = physics.triggerThermiteReaction(51, 22, 51);
+      audio.playReaction('thermite');
       renderHotbar();
       return { ...rxn, stats: physics.getStats() };
     };
@@ -213,6 +225,7 @@ async function main() {
       const by = hit ? hit.y + 0.5 : 23.0;
       const bz = hit ? hit.z + 0.5 : 47.0;
       const excavated = physics.detonateBlast(bx, by, bz, { radius: 3.4 });
+      audio.playReaction('blast');
       return { pos: [bx, by, bz], excavated };
     };
 
@@ -239,6 +252,7 @@ async function main() {
     state.setTimeOfDay = setTimeOfDay;
     state.smeltRecipe = (id) => {
       const r = physics.smeltRecipe(id);
+      if (r) audio.playSmelt();
       renderHotbar();
       if (!drawerEl.classList.contains('hidden')) renderForgeDrawer();
       return r;
@@ -284,31 +298,47 @@ async function main() {
       state.sunIdx = (state.sunIdx + 1) % SUN_STOPS.length;
       setTimeOfDay(SUN_STOPS[state.sunIdx]);
     };
+    const toggleAudio = () => {
+      audio.unlock();
+      state.audioMuted = audio.toggleMute();
+      if (btnAudio) btnAudio.textContent = `Sound: ${state.audioMuted ? 'OFF' : 'ON'}`;
+      return state.audioMuted;
+    };
+    state.toggleAudio = toggleAudio;
+    btnAudio?.addEventListener('click', toggleAudio);
+
     btnHeatmap.addEventListener('click', cycleHeatmap);
     btnVisor.addEventListener('click', cycleVisor);
     btnTool.addEventListener('click', cycleTool);
     btnSun.addEventListener('click', cycleSun);
 
     const actPrimary = () => {
+      audio.unlock();
       swingTimer = 0.28;
       const hit = world.raycast(controller.getEyePos(), controller.getForward(), 10.0);
       if (!hit) return;
       if (state.toolMode === 'mine') {
-        physics.mineBlock(hit.x, hit.y, hit.z);
+        const broke = physics.mineBlock(hit.x, hit.y, hit.z);
+        if (broke) audio.playBlockBreak(hit.matInfo.key, hit.isGlass);
+        else audio.playMineHit(hit.matInfo.key, hit.isGlass);
         renderHotbar();
       } else if (state.toolMode === 'torch') {
         physics.applyThermalTorch(hit.x, hit.y, hit.z, 620);
+        audio.playReaction('quench');
       } else if (state.toolMode === 'blast') {
         physics.detonateBlast(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+        audio.playReaction('blast');
       }
     };
 
     const actPlace = () => {
+      audio.unlock();
       swingTimer = 0.22;
       const hit = world.raycast(controller.getEyePos(), controller.getForward(), 10.0);
       if (!hit) return;
       const key = HOTBAR_MATERIAL_KEYS[state.selectedSlot];
       physics.placeBlock(hit.placeX, hit.placeY, hit.placeZ, key);
+      audio.playBlockPlace(key);
       renderHotbar();
     };
 
@@ -329,6 +359,7 @@ async function main() {
       if (e.code === 'KeyH') cycleHeatmap();
       if (e.code === 'KeyV') cycleVisor();
       if (e.code === 'KeyN') cycleSun();
+      if (e.code === 'KeyM') toggleAudio();
       if (e.code === 'KeyQ') placeTorchAhead();
       if (e.code === 'KeyC' || e.code === 'KeyE') toggleForge();
       if (e.code === 'KeyT') { state.toolMode = 'torch'; btnTool.textContent = 'Tool: Torch'; }
@@ -345,12 +376,16 @@ async function main() {
 
     const lockHint = document.createElement('div');
     lockHint.id = 'craft-lock-hint';
-    lockHint.style.cssText = 'position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:22;padding:6px 12px;border-radius:999px;background:rgba(10,15,24,0.78);border:1px solid rgba(74,222,128,0.4);color:#e2e8f0;font:600 11px/1.2 ui-sans-serif,system-ui,sans-serif;pointer-events:none;transition:opacity 0.15s ease;';
-    lockHint.textContent = 'Click to lock mouse · WASD · Space Jump · LMB Mine · RMB Place · Scroll Slot · Esc Unlock';
+    lockHint.style.cssText = 'position:fixed;left:50%;bottom:120px;transform:translateX(-50%);z-index:22;padding:6px 12px;border-radius:999px;background:rgba(10,15,24,0.78);border:1px solid rgba(74,222,128,0.4);color:#e2e8f0;font:600 11px/1.2 ui-sans-serif,system-ui,sans-serif;pointer-events:none;white-space:nowrap;transition:opacity 0.15s ease;';
+    lockHint.textContent = 'Click to lock mouse · WASD · Space Jump · Hold LMB Mine · RMB Place · Scroll Slot · Esc Unlock';
     const isCoarseCraft = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches || navigator.maxTouchPoints > 1);
     if (!isCoarseCraft) document.body.appendChild(lockHint);
+    let primaryHeld = false;
+    let mineHoldCd = 0;
     const syncCraftHint = () => {
-      lockHint.style.opacity = document.pointerLockElement === canvas ? '0' : '1';
+      const locked = document.pointerLockElement === canvas;
+      lockHint.style.opacity = locked ? '0' : '1';
+      if (!locked) primaryHeld = false;
     };
     document.addEventListener('pointerlockchange', syncCraftHint);
 
@@ -363,14 +398,21 @@ async function main() {
       renderHotbar();
     }, { passive: false });
     canvas.addEventListener('mousedown', (e) => {
+      audio.unlock();
       if (document.pointerLockElement !== canvas) {
         if (e.button === 0 && !isCoarseCraft) {
           canvas.requestPointerLock?.();
         }
         return;
       }
-      if (e.button === 0) actPrimary();
-      else if (e.button === 2) actPlace();
+      if (e.button === 0) {
+        primaryHeld = true;
+        mineHoldCd = 0.24;
+        actPrimary();
+      } else if (e.button === 2) actPlace();
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) primaryHeld = false;
     });
 
     state.ready = true;
@@ -391,6 +433,24 @@ async function main() {
       physics.step(dt);
 
       const hit = world.raycast(eye, fwd, 10.0);
+      if (primaryHeld && state.toolMode === 'mine' && document.pointerLockElement === canvas) {
+        mineHoldCd -= dt;
+        if (mineHoldCd <= 0) {
+          const eff = hit ? physics.inventory.evaluateMining(hit.matInfo.key) : null;
+          const speedMul = Math.max(0.5, eff?.speedMultiplier || 1.0);
+          mineHoldCd = Math.max(0.16, Math.min(0.34, 0.28 / speedMul));
+          actPrimary();
+        }
+      }
+      if (mineBar && mineBarFill) {
+        const dmg = hit ? (world.getDamage?.(hit.x, hit.y, hit.z) || 0) : 0;
+        if (hit && dmg > 0) {
+          mineBar.classList.remove('hidden');
+          mineBarFill.style.width = `${Math.min(100, Math.round((dmg / 255) * 100))}%`;
+        } else {
+          mineBar.classList.add('hidden');
+        }
+      }
       if (swingTimer > 0) swingTimer = Math.max(0, swingTimer - dt);
       const tex = ctx.getCurrentTexture();
       renderer.render({
@@ -434,6 +494,13 @@ async function main() {
         state.uncapturedErrors = gpu.uncapturedErrors;
 
         const pr = st.ambientFluidProbe || { tempK: 293, pressurePa: 101325 };
+        if (toolBarLabel && toolBarFill && toolBarPct) {
+          const durPct = Math.max(0, Math.min(100, Math.round((st.equippedPickaxe.durability || 0) * 100)));
+          toolBarLabel.textContent = `Pick: ${st.equippedPickaxe.matKey}`;
+          toolBarFill.style.width = `${durPct}%`;
+          toolBarFill.style.backgroundColor = durPct > 55 ? '#4ade80' : (durPct > 25 ? '#facc15' : '#ef4444');
+          toolBarPct.textContent = `${durPct}%`;
+        }
         matEl.textContent = hit
           ? `${hit.matInfo.key}${hit.isGlass ? ' (glass)' : ''} · ${biome.name.split(' ')[0]}\n` +
             `ρ=${hit.matInfo.rho0.toFixed(0)} kg/m³ · T=${hit.tempK.toFixed(0)} K · σ=${Math.round(hit.stressRatio * 100)}%\n` +

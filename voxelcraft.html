@@ -9,6 +9,7 @@
 <body>
   <canvas id="craft-canvas"></canvas>
   <div class="crosshair">+</div>
+  <div id="mine-bar" class="mine-bar hidden"><div id="mine-bar-fill" class="mine-bar-fill"></div></div>
 
   <div class="craft-hud">
     <div class="hud-head">
@@ -36,8 +37,11 @@
         <button id="btn-collapse-demo" class="hud-btn">Collapse Overhang</button>
         <button id="btn-na-demo" class="hud-btn hud-btn-accent">Na + H₂O Blast</button>
       </div>
-      <button id="btn-thermite-demo" class="hud-btn hud-btn-warn">Thermite (Al+Fe₂O₃)</button>
-      <div class="hud-hint">WASD move · Space jump · F fly · LMB act · RMB place · Q torch · H mode · V visor · N sun · C forge · B blast</div>
+      <div class="hud-btn-row">
+        <button id="btn-thermite-demo" class="hud-btn hud-btn-warn">Thermite</button>
+        <button id="btn-audio" class="hud-btn">Sound: ON</button>
+      </div>
+      <div class="hud-hint">WASD move · Space jump · F fly · Hold LMB mine · RMB place · Q torch · H mode · V visor · N sun · C forge · M sound</div>
     </div>
   </div>
 
@@ -49,6 +53,11 @@
     <div id="craft-drawer-body" class="drawer-body"></div>
   </div>
 
+  <div id="tool-bar" class="tool-bar">
+    <span id="tool-bar-label">Pick: Cu</span>
+    <div class="tool-bar-track"><div id="tool-bar-fill" class="tool-bar-fill"></div></div>
+    <span id="tool-bar-pct">100%</span>
+  </div>
   <div id="hotbar" class="hotbar"></div>
 
   <script type="module" src="./src/voxelcraft/main.js"></script>

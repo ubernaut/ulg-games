@@ -61,6 +61,11 @@ test('ULG-Craft M3 multi-biome PBR world, collapse, metallurgy, Na+H2O, thermite
   await page.waitForTimeout(700);
   await page.screenshot({ path: 'test-results/voxelcraft-04-thermal-visor.png' });
 
+  const mutedOn = await page.evaluate(() => window.__ULG_CRAFT__.toggleAudio());
+  const mutedOff = await page.evaluate(() => window.__ULG_CRAFT__.toggleAudio());
+  expect(mutedOn).toBe(true);
+  expect(mutedOff).toBe(false);
+
   expect(pageErrors, `pageErrors: ${pageErrors.join('\n')}`).toEqual([]);
   const fatal = consoleErrors.filter((e) => !e.includes('favicon'));
   expect(fatal, `consoleErrors: ${fatal.join('\n')}`).toEqual([]);

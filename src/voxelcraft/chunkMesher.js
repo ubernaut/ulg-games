@@ -125,7 +125,9 @@ export function buildChunkGeometry(world, cx, cz, { maxY = WORLD_SIZE_Y } = {}) 
           const yDrop = (mId === waterId && !isGlass && f === 2) ? -0.14 : 0.0;
           let surfaceTag = 0;
           if (!trans) {
-            if (world.getDamage?.(x, y, z) > 0) surfaceTag = 5;
+            const dmg = world.getDamage?.(x, y, z) || 0;
+            if (dmg >= 130) surfaceTag = 6;
+            else if (dmg > 0) surfaceTag = 5;
             else if (world.isFoliageVoxel?.(x, y, z)) surfaceTag = 2;
             else if (mId === world.ids.clay && tempK < 360) {
               const above = y + 1 >= yLimit ? 0 : world.getMat(x, y + 1, z);

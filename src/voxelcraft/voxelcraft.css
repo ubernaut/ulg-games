@@ -34,6 +34,58 @@ html, body {
   z-index: 20;
 }
 
+.mine-bar {
+  position: fixed;
+  left: 50%;
+  top: calc(50% + 18px);
+  transform: translateX(-50%);
+  width: 68px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(10, 14, 22, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 20;
+}
+.mine-bar.hidden { display: none; }
+.mine-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #facc15, #f97316);
+}
+
+.tool-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 90px;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(10, 16, 26, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  font: 700 10px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #e2e8f0;
+  pointer-events: none;
+}
+.tool-bar-track {
+  width: 72px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(15, 23, 42, 0.9);
+  overflow: hidden;
+}
+.tool-bar-fill {
+  height: 100%;
+  width: 100%;
+  background: #4ade80;
+  transition: width 0.1s linear, background-color 0.15s ease;
+}
+
 .craft-hud {
   position: fixed;
   top: 12px;

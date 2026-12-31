@@ -4,14 +4,15 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ULG-Craft — First-Principles Native WebGPU Voxel Sandbox</title>
-  <script type="module" crossorigin src="./assets/voxelcraft-CjdalAHN.js"></script>
+  <script type="module" crossorigin src="./assets/voxelcraft-vXcgeYGy.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/ulgGpuContext-pVqQJVtH.js">
-  <link rel="modulepreload" crossorigin href="./assets/ulgPbrGpuRenderer-DrezFLWh.js">
-  <link rel="stylesheet" crossorigin href="./assets/voxelcraft-9KkMzhyE.css">
+  <link rel="modulepreload" crossorigin href="./assets/ulgPbrGpuRenderer-BDOTm3Dk.js">
+  <link rel="stylesheet" crossorigin href="./assets/voxelcraft-yg1SSumU.css">
 </head>
 <body>
   <canvas id="craft-canvas"></canvas>
   <div class="crosshair">+</div>
+  <div id="mine-bar" class="mine-bar hidden"><div id="mine-bar-fill" class="mine-bar-fill"></div></div>
 
   <div class="craft-hud">
     <div class="hud-head">
@@ -39,8 +40,11 @@
         <button id="btn-collapse-demo" class="hud-btn">Collapse Overhang</button>
         <button id="btn-na-demo" class="hud-btn hud-btn-accent">Na + H₂O Blast</button>
       </div>
-      <button id="btn-thermite-demo" class="hud-btn hud-btn-warn">Thermite (Al+Fe₂O₃)</button>
-      <div class="hud-hint">WASD move · Space jump · F fly · LMB act · RMB place · Q torch · H mode · V visor · N sun · C forge · B blast</div>
+      <div class="hud-btn-row">
+        <button id="btn-thermite-demo" class="hud-btn hud-btn-warn">Thermite</button>
+        <button id="btn-audio" class="hud-btn">Sound: ON</button>
+      </div>
+      <div class="hud-hint">WASD move · Space jump · F fly · Hold LMB mine · RMB place · Q torch · H mode · V visor · N sun · C forge · M sound</div>
     </div>
   </div>
 
@@ -52,6 +56,11 @@
     <div id="craft-drawer-body" class="drawer-body"></div>
   </div>
 
+  <div id="tool-bar" class="tool-bar">
+    <span id="tool-bar-label">Pick: Cu</span>
+    <div class="tool-bar-track"><div id="tool-bar-fill" class="tool-bar-fill"></div></div>
+    <span id="tool-bar-pct">100%</span>
+  </div>
   <div id="hotbar" class="hotbar"></div>
 
 </body>

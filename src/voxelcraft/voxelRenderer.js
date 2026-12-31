@@ -47,8 +47,8 @@ function pushCamBox(verts, idx, eyePos, right, up, fwd, ox, oy, oz, sx, sy, sz, 
   }
 }
 
-function makeBoxLines(x, y, z, col = [1, 1, 1, 0.9]) {
-  const e = 0.015;
+function makeBoxLines(x, y, z, col = [0.05, 0.05, 0.07, 0.92]) {
+  const e = 0.008;
   const x0 = x - e, y0 = y - e, z0 = z - e;
   const x1 = x + 1 + e, y1 = y + 1 + e, z1 = z + 1 + e;
   const segs = [
@@ -227,7 +227,9 @@ export function createVoxelRenderer(device, format, world, physics) {
 
     let lineBuffer = null;
     if (targetHit) {
-      const box = makeBoxLines(targetHit.x, targetHit.y, targetHit.z, [1.0, 0.92, 0.35, 0.95]);
+      const visorPreset = pbr.getEmSensorState?.()?.preset || 'vis';
+      const outlineCol = visorPreset === 'vis' ? [0.05, 0.05, 0.07, 0.92] : [0.35, 0.92, 1.0, 0.95];
+      const box = makeBoxLines(targetHit.x, targetHit.y, targetHit.z, outlineCol);
       device.queue.writeBuffer(lineBuf, 0, box);
       lineBuffer = { buffer: lineBuf, vertexCount: 24 };
     }
