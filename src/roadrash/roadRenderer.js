@@ -624,6 +624,17 @@ export function createRoadRashRenderer(sim, { container = document.body } = {}) 
     };
   }
 
+  const _projV = new THREE.Vector3();
+  function projectToScreen(worldPos) {
+    if (!worldPos) return null;
+    _projV.set(worldPos[0], worldPos[1], worldPos[2]).project(camera);
+    if (_projV.z < -1 || _projV.z > 1) return null;
+    return {
+      x: (_projV.x * 0.5 + 0.5) * window.innerWidth,
+      y: (-_projV.y * 0.5 + 0.5) * window.innerHeight
+    };
+  }
+
   function dispose() {
     window.removeEventListener('resize', resize);
     roadTex.map.dispose();
@@ -633,5 +644,5 @@ export function createRoadRashRenderer(sim, { container = document.body } = {}) 
     renderer.dispose();
   }
 
-  return { scene, camera, renderer, render, addShake, dispose };
+  return { scene, camera, renderer, render, projectToScreen, addShake, dispose };
 }

@@ -153,6 +153,13 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
         heatJ: 2.4e6,
         impulseScale: 0.0001
       });
+    } else if (ev.kind === 'puddle_spray') {
+      const pos = [], vel = [];
+      for (let i = 0; i < 8; i += 1) {
+        pos.push([local[0] + (Math.random() - 0.5) * 0.35, Math.max(0.15, local[1]), local[2] + (Math.random() - 0.5) * 0.25]);
+        vel.push([(Math.random() - 0.5) * 3.8, 1.8 + Math.random() * 2.8, 2.5 + Math.random() * 4.2]);
+      }
+      physics.spawnMpmCluster({ positions: pos, velocities: vel, matKeyOrId: 'H2O', tempK: 288, radiusM: 0.08, damageInit: 0.3 });
     }
   }
 

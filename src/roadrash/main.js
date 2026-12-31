@@ -7,7 +7,7 @@
 //   - Live WebGPU MLS-MPM steel sparks / glass / wood debris + FVM nitro flames & crash fireballs
 
 import { mountTouchControls } from '../shared/touchControls.js';
-import { ROAD_TRACK_ORDER, buildRoadTrack } from './roadTrack.js';
+import { ROAD_HALF_WIDTH_M, ROAD_TRACK_ORDER, buildRoadTrack, sampleTrackAt } from './roadTrack.js';
 import {
   RASH_UPGRADES,
   createRoadRashSimulation
@@ -40,6 +40,10 @@ async function main() {
   const finishTitle = document.getElementById('finish-title');
   const finishCash = document.getElementById('finish-cash');
   const finishStats = document.getElementById('finish-stats');
+  const labelsEl = document.getElementById('rash-labels');
+  const radarCanvas = document.getElementById('rash-radar');
+  const radarCtx = radarCanvas?.getContext?.('2d') || null;
+  const hydroBadge = document.getElementById('hydroplane-badge');
   const audio = createRoadRashAudio();
 
   const state = {
@@ -333,6 +337,69 @@ async function main() {
     });
     if ((sim.player.busted || sim.player.finished) && !state.finishState) {
       showFinishModal(sim.getHudSnapshot());
+    }
+
+    // Mini-radar & hydroplane badge
+    if (hydroBadge) {
+      hydroBadge.classList.toggle('hidden', !(sim.player.hasPuddle && sim.player.speedMs > 18 && sim.player.wipeoutTimer <= 0));
+    }
+    if (radarCtx && state.frames % 2 === 0) {
+      const rw = radarCanvas.width, rh = radarCanvas.height;
+      const sMin = sim.player.s - 30, sSpan = 290;
+      const toY = (s) => rh - ((s - sMin) / sSpan) * rh;
+      const toX = (lat) => rw * 0.5 + (lat / (ROAD_HALF_WIDTH_M + 2.2)) * (rw * 0.42);
+      radarCtx.clearRect(0, 0, rw, rh);
+      radarCtx.fillStyle = '#1f2531';
+      radarCtx.fillRect(rw * 0.14, 0, rw * 0.72, rh);
+      radarCtx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+      radarCtx.setLineDash([5, 5]);
+      radarCtx.beginPath(); radarCtx.moveTo(rw * 0.5, 0); radarCtx.lineTo(rw * 0.5, rh); radarCtx.stroke();
+      radarCtx.setLineDash([]);
+      // Wet H2O puddles
+      radarCtx.fillStyle = 'rgba(56, 189, 248, 0.48)';
+      for (const p of sim.track.puddles) {
+        if (p.sEnd < sMin || p.sStart > sMin + sSpan) continue;
+        const y0 = toY(p.sEnd), y1 = toY(p.sStart);
+        radarCtx.fillRect(toX(p.laneOffset - p.halfWidth), y0, Math.max(4, p.halfWidth * 3.8), Math.max(4, y1 - y0));
+      }
+      // Traffic cars
+      radarCtx.fillStyle = '#94a3b8';
+      for (const car of sim.traffic) {
+        if (car.wreckTimer > 0 || car.s < sMin || car.s > sMin + sSpan) continue;
+        radarCtx.fillRect(toX(car.lateral) - 2.5, toY(car.s) - 4, 5, 8);
+      }
+      // Rivals
+      radarCtx.fillStyle = '#f87171';
+      for (const r of sim.rivals) {
+        if (r.s < sMin || r.s > sMin + sSpan) continue;
+        radarCtx.beginPath(); radarCtx.arc(toX(r.lateral), toY(r.s), 3, 0, Math.PI * 2); radarCtx.fill();
+      }
+      // Motor cop strobe dot
+      if (sim.cop.s >= sMin && sim.cop.s <= sMin + sSpan) {
+        radarCtx.fillStyle = Math.sin(sim.cop.strobePhase) > 0 ? '#ef4444' : '#3b82f6';
+        radarCtx.beginPath(); radarCtx.arc(toX(sim.cop.lateral), toY(sim.cop.s), 3.6, 0, Math.PI * 2); radarCtx.fill();
+      }
+      // Player chevron
+      const px = toX(sim.player.lateral), py = toY(sim.player.s);
+      radarCtx.fillStyle = '#fbbf24';
+      radarCtx.beginPath();
+      radarCtx.moveTo(px, py - 5); radarCtx.lineTo(px - 4, py + 4); radarCtx.lineTo(px + 4, py + 4); radarCtx.closePath();
+      radarCtx.fill();
+    }
+    // Rival & Cop proximity nameplates
+    if (labelsEl && state.frames % 2 === 0 && renderer3d?.projectToScreen) {
+      let html = '';
+      const entities = [...sim.rivals, { ...sim.cop, isCop: true, weapon: 'fist' }];
+      for (const ent of entities) {
+        const ds = ent.s - sim.player.s;
+        if (ds < 3 || ds > 32) continue;
+        const tr = sampleTrackAt(sim.track, ent.s, ent.lateral);
+        const pt = renderer3d.projectToScreen([tr.x, tr.y + 2.05, tr.z]);
+        if (!pt || pt.x < 90 || pt.x > window.innerWidth - 265 || pt.y < 30 || pt.y > window.innerHeight - 130) continue;
+        const wTag = ent.weapon && ent.weapon !== 'fist' ? ` [${ent.weapon.toUpperCase()}]` : '';
+        html += `<div class="rash-tag${ent.isCop ? ' cop' : ''}" style="left:${pt.x.toFixed(1)}px;top:${pt.y.toFixed(1)}px">${ent.name}${wTag}</div>`;
+      }
+      labelsEl.innerHTML = html;
     }
 
     state.frames += 1;

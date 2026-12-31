@@ -376,6 +376,13 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
 
       player.s = Math.min(track.lengthM, player.s + player.speedMs * dt);
       player.wheelAngle += (player.speedMs / 0.34) * dt;
+      if (player.hasPuddle && player.speedMs > 18 && Math.random() < 0.45) {
+        emit({
+          kind: 'puddle_spray',
+          posWorld: [tr.x - tr.fwdX * 0.9, tr.y + 0.12, tr.z - tr.fwdZ * 0.9],
+          speedMs: player.speedMs
+        });
+      }
 
       // Check finish line!
       if (!player.finished && player.s >= track.lengthM - 6) {
