@@ -273,6 +273,16 @@ async function main() {
         propsManager,
         overlay,
         onVisorCycle: cycleVisor,
+        onPakLoaded: async (filename, buf) => {
+          // Cache user-dropped pak0.pak in memory & reload straight into full Quake!
+          if (typeof caches !== 'undefined') {
+            try {
+              const cache = await caches.open('ulg-quake-assets-v1');
+              await cache.put('https://mrdoob.github.io/three-quake/pak0.pak', new Response(buf, { headers: { 'content-type': 'application/octet-stream' } }));
+            } catch {}
+          }
+          window.location.search = '?map=e1m1';
+        },
         onHudUpdate: ({ dt, originQ, fwd }) => {
           decalsManager?.update(dt);
           vfxManager?.update(dt);
