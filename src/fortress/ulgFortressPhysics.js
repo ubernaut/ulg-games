@@ -149,8 +149,10 @@ export function createFortressPhysics(device, world) {
 
   function stokeSmelter(oreMatKey = 'Fe', { force = false } = {}) {
     if (!force) {
+      if ((world.stockpiles?.coal || 0) <= 0) return false;
       if (oreMatKey === 'Fe' && (world.stockpiles?.oreFe || 0) <= 0) return false;
       if (oreMatKey === 'Cu' && (world.stockpiles?.oreCu || 0) <= 0) return false;
+      if (oreMatKey === 'Au' && (world.stockpiles?.oreAu || 0) <= 0) return false;
     }
     const [sx, sy, sz] = world.smelterPos;
     const matInfo = world.bank.getMaterialInfo(oreMatKey);
@@ -165,12 +167,15 @@ export function createFortressPhysics(device, world) {
       peakPressurePa: 2.8e5,
       heatJ: 6.2e6
     });
+    if (world.stockpiles?.coal > 0) world.addStockpile('coal', -1);
     if (oreMatKey === 'Fe') {
       if (world.stockpiles?.oreFe > 0) world.addStockpile('oreFe', -1);
       world.addStockpile?.('ingotsFe', 1);
     } else if (oreMatKey === 'Cu') {
       if (world.stockpiles?.oreCu > 0) world.addStockpile('oreCu', -1);
       world.addStockpile?.('ingotsCu', 1);
+    } else if (oreMatKey === 'Au' && world.stockpiles?.oreAu > 0) {
+      world.addStockpile('oreAu', -1);
     }
     world.addLooseItem(sx - 1.2, sy, sz + 1.0, oreMatKey, 'ingot');
     smeltedIngots += 1;
@@ -180,13 +185,18 @@ export function createFortressPhysics(device, world) {
 
   function craftAtWorkshop(kind = 'forge', matKey = 'Fe', { force = false } = {}) {
     if (!force) {
-      if (kind === 'forge' && (world.stockpiles?.ingotsFe || 0) <= 0) return false;
+      if (kind === 'brewery' && (world.stockpiles?.wood || 0) <= 0) return false;
+      if (kind === 'forge') {
+        const needCu = matKey === 'Cu';
+        if (needCu ? (world.stockpiles?.ingotsCu || 0) <= 0 : (world.stockpiles?.ingotsFe || 0) <= 0) return false;
+      }
       if (kind === 'mason' && (world.stockpiles?.stone || 0) <= 0) return false;
       if (kind === 'carpenter' && (world.stockpiles?.wood || 0) <= 0) return false;
     }
     const ws = world.workshops.find((w) => w.kind === kind) || world.workshops[1];
     const [wx, wy, wz] = ws.pos;
     if (kind === 'brewery') {
+      if (world.stockpiles?.wood > 0) world.addStockpile('wood', -1);
       brewedAle += 1;
       world.addStockpile?.('aleBarrels', 1);
       spawnRubble(wx, wy + 0.8, wz, 'H2O', 298.0, 5, 1.5);
@@ -194,7 +204,11 @@ export function createFortressPhysics(device, world) {
     } else {
       craftedGoods += 1;
       if (kind === 'forge') {
-        if (world.stockpiles?.ingotsFe > 0) world.addStockpile('ingotsFe', -1);
+        if (matKey === 'Cu') {
+          if (world.stockpiles?.ingotsCu > 0) world.addStockpile('ingotsCu', -1);
+        } else if (world.stockpiles?.ingotsFe > 0) {
+          world.addStockpile('ingotsFe', -1);
+        }
         world.addStockpile?.('forgedArms', 1);
       } else if (kind === 'mason' && world.stockpiles?.stone > 0) {
         world.addStockpile('stone', -1);

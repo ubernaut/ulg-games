@@ -119,8 +119,17 @@ async function main() {
     const world = createFortressWorld({ seed: 9001 });
     const fortPhys = createFortressPhysics(gpu.device, world);
     const renderer = createFortressRenderer(gpu.device, format, world, fortPhys.physics);
-    const xrManager = createUlgWebXrManager({ mode: 'native-webgpu', device: gpu.device, canvas });
+    const syncFortressStereoUi = (m) => {
+      document.body.classList.toggle('fortress-stereo', m === 'stereo-preview');
+    };
+    const xrManager = createUlgWebXrManager({
+      mode: 'native-webgpu',
+      device: gpu.device,
+      canvas,
+      onSessionChange: ({ mode }) => syncFortressStereoUi(mode)
+    });
     await xrManager.probeSupport();
+    syncFortressStereoUi(xrManager.getMode());
     const xrSlot = document.getElementById('xr-btn-slot');
     if (xrSlot) {
       const vrBtn = xrManager.mountVrButton(xrSlot, { className: 'f-btn' });
@@ -129,7 +138,11 @@ async function main() {
     state.webxr = {
       getMode: () => xrManager.getMode(),
       isStereoActive: () => xrManager.isStereoActive(),
-      setStereoPreview: (v) => xrManager.setStereoPreview(v),
+      setStereoPreview: (v) => {
+        const m = xrManager.setStereoPreview(v);
+        syncFortressStereoUi(m);
+        return m;
+      },
       toggleVr: () => xrManager.toggleVr(),
       injectVirtualInput: (p) => xrManager.injectVirtualInput(p),
       getSupport: () => xrManager.getSupport()
@@ -502,6 +515,18 @@ async function main() {
             }
             if (!shifted) break;
           }
+          // Clamp then run bottom-up pass so huddled bottom bubbles never pile on one row
+          for (const it of items) {
+            it.y = Math.min(vh - 36, Math.max(28, it.y));
+          }
+          items.sort((a, b) => a.y - b.y);
+          for (let i = items.length - 2; i >= 0; i -= 1) {
+            for (let j = i + 1; j < items.length; j += 1) {
+              if (Math.abs(items[i].x - items[j].x) < 154 && items[i].y > items[j].y - 26) {
+                items[i].y = Math.max(28, items[j].y - 26);
+              }
+            }
+          }
           let html = '';
           for (const it of items) {
             const clampedY = Math.min(vh - 36, Math.max(28, it.y));
@@ -547,6 +572,13 @@ async function main() {
 
       requestAnimationFrame(frame);
     };
+    window.addEventListener('blur', () => keys.clear());
+    window.addEventListener('beforeunload', () => {
+      xrManager?.dispose?.();
+      renderer?.dispose?.();
+      fortPhys?.dispose?.();
+      void brain?.dispose?.();
+    });
     requestAnimationFrame(frame);
   } catch (err) {
     console.error('[ulg-fortress] Fatal:', err);

@@ -33,6 +33,61 @@ html, body {
   pointer-events: none;
   z-index: 20;
 }
+.crosshair-r { display: none; left: 75%; }
+
+#craft-sbs-divider {
+  display: none;
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-1px);
+  background: rgba(15, 23, 42, 0.88);
+  box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.32);
+  z-index: 25;
+  pointer-events: none;
+}
+
+body.craft-stereo #craft-sbs-divider { display: block; }
+body.craft-stereo .crosshair:not(.crosshair-r) { left: 25%; }
+body.craft-stereo .crosshair-r { display: block; }
+body.craft-stereo #craft-lock-hint,
+body.craft-stereo #tool-bar,
+body.craft-stereo .craft-drawer { display: none !important; }
+body.craft-stereo .craft-hud {
+  width: 168px;
+  top: 8px;
+  right: 8px;
+}
+body.craft-stereo .craft-hud .hud-body > *:not(#xr-btn-slot) { display: none; }
+body.craft-stereo .craft-hud .hud-body { padding: 6px 8px; gap: 4px; }
+body.craft-stereo #xr-btn-slot { grid-template-columns: 1fr; }
+body.craft-stereo .hotbar {
+  left: 25%;
+  width: calc(50vw - 16px);
+  max-width: calc(50vw - 16px);
+  gap: 2px;
+  padding: 3px;
+  bottom: 8px;
+  overflow: hidden;
+}
+body.craft-stereo .slot {
+  width: auto;
+  min-width: 0;
+  flex: 1 1 0;
+  padding: 3px 2px;
+  font-size: 7.5px;
+}
+body.craft-stereo .slot-swatch {
+  width: 15px;
+  height: 15px;
+}
+body.craft-stereo .slot-key { font-size: 7.5px; }
+body.craft-stereo .slot-count { font-size: 7px; }
+@media (hover: hover) and (pointer: fine) {
+  body.craft-stereo .ulg-touch-toggle { display: none; }
+}
 
 .mine-bar {
   position: fixed;

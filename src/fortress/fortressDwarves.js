@@ -91,7 +91,15 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
     ];
   }
 
+  function releaseTargetItem(d) {
+    if (d?.targetItem && d.targetItem.reservedBy === d.id) {
+      d.targetItem.reservedBy = null;
+    }
+    if (d) d.targetItem = null;
+  }
+
   function assignGoalForAction(d, action, { persistPlan = false, objective = null } = {}) {
+    releaseTargetItem(d);
     d.currentAction = action;
     let target = null;
     if (action === 'MINE') {
@@ -127,8 +135,9 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
       d.targetCell = target;
       d.statusText = 'Heading to floodgate lever';
     } else if (action === 'HAUL') {
-      const item = world.looseItems.find((it) => it && it.kind !== 'stored');
+      const item = world.looseItems.find((it) => it && it.kind !== 'stored' && (!it.reservedBy || it.reservedBy === d.id));
       if (item && !d.carrying) {
+        item.reservedBy = d.id;
         target = [item.x, item.y, item.z];
         d.path = world.findPath(d.pos, target);
         d.targetItem = item;
@@ -296,8 +305,9 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
         fortressPhysics.stokeSmelter(Math.random() > 0.4 ? 'Fe' : 'Cu');
       } else if (d.currentAction === 'CRAFT') {
         const wsKind = d.role === 'Mason' ? 'mason' : (d.role === 'Woodcutter' ? 'carpenter' : 'forge');
-        fortressPhysics.craftAtWorkshop(wsKind, d.matKey);
-        if (wsKind === 'forge') {
+        const wsMat = wsKind === 'mason' ? 'CaCO3' : (wsKind === 'carpenter' ? 'C10H14O5' : 'Fe');
+        const crafted = fortressPhysics.craftAtWorkshop(wsKind, wsMat);
+        if (crafted && wsKind === 'forge') {
           d.mood = Math.min(100, d.mood + 12);
           onLog?.(`[FORGE] ${d.name} forged a Masterwork Steel arm!`);
         }
@@ -317,9 +327,15 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
         d.energy = Math.min(100, d.energy + 40);
       } else if (d.currentAction === 'HAUL') {
         if (!d.carrying && d.targetItem) {
-          d.carrying = d.targetItem.matKey;
           const idx = world.looseItems.indexOf(d.targetItem);
-          if (idx >= 0) world.looseItems.splice(idx, 1);
+          if (idx >= 0) {
+            const picked = d.targetItem;
+            picked.reservedBy = null;
+            d.carrying = picked.matKey;
+            world.looseItems.splice(idx, 1);
+          } else {
+            releaseTargetItem(d);
+          }
           d.targetItem = null;
           assignGoalForAction(d, 'HAUL');
           continue;

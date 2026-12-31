@@ -72,13 +72,21 @@ test('ULG-Craft M3 multi-biome PBR world, collapse, metallurgy, Na+H2O, thermite
     window.__ULG_CRAFT__.webxr.setStereoPreview(true);
   });
   await page.waitForTimeout(450);
-  const xrCraft = await page.evaluate(() => ({
-    mode: window.__ULG_CRAFT__.webxr.getMode(),
-    stereo: window.__ULG_CRAFT__.webxr.isStereoActive(),
-    uncapturedErrors: window.__ULG_CRAFT__.uncapturedErrors
-  }));
+  const xrCraft = await page.evaluate(() => {
+    const hb = document.getElementById('hotbar')?.getBoundingClientRect();
+    return {
+      mode: window.__ULG_CRAFT__.webxr.getMode(),
+      stereo: window.__ULG_CRAFT__.webxr.isStereoActive(),
+      stereoCls: document.body.classList.contains('craft-stereo'),
+      hotbarRight: hb ? hb.right : 9999,
+      halfW: window.innerWidth * 0.5,
+      uncapturedErrors: window.__ULG_CRAFT__.uncapturedErrors
+    };
+  });
   expect(xrCraft.mode).toBe('stereo-preview');
   expect(xrCraft.stereo).toBe(true);
+  expect(xrCraft.stereoCls).toBe(true);
+  expect(xrCraft.hotbarRight).toBeLessThanOrEqual(xrCraft.halfW + 4);
   expect(xrCraft.uncapturedErrors).toEqual([]);
   await page.screenshot({ path: 'test-results/voxelcraft-05-sbs-stereo.png' });
   await page.evaluate(() => window.__ULG_CRAFT__.webxr.setStereoPreview(false));

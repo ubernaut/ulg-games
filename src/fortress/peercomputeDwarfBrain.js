@@ -573,9 +573,11 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
       const markerIdx = completion.lastIndexOf('JSON: {"action":"');
       if (markerIdx >= 0) {
         completion = completion.slice(markerIdx + 'JSON: {"action":"'.length);
-        outText = `{"action":"${completion.trim()}${completion.includes('}') ? '' : '}'}`;
+        const clean = completion.trimStart().replace(/^"+/, '');
+        outText = `{"action":"${clean}${clean.includes('}') ? '' : '}'}`;
       } else if (fewShotPrompt.endsWith('JSON: {"action":"') && completion.trim() && !completion.trimStart().startsWith('{')) {
-        outText = `{"action":"${completion.trim()}${completion.includes('}') ? '' : '}'}`;
+        const clean = completion.trimStart().replace(/^"+/, '');
+        outText = `{"action":"${clean}${clean.includes('}') ? '' : '}'}`;
       } else {
         const sayIdx = completion.lastIndexOf('Line: "');
         if (sayIdx >= 0) completion = completion.slice(sayIdx + 'Line: "'.length);
@@ -813,6 +815,10 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
     if (drainTimer) {
       clearTimeout(drainTimer);
       drainTimer = null;
+    }
+    while (queue.length > 0) {
+      const item = queue.shift();
+      try { item?.resolve?.(null); } catch {}
     }
     if (wllama) {
       try { await wllama.exit(); } catch {}

@@ -190,3 +190,25 @@ test('Craft Loop 4: DDA raycast, non-solid torches, cave sky-access grass, water
   world.setVoxel(20, 42, 20, 0, 293.15);
   assert.equal(world.getPointLights().some((l) => l.pos[0] === 20.5 && l.pos[1] === 42.7 && l.pos[2] === 20.5), false);
 });
+
+test('Craft Loop 8: torch >16 eviction clears voxel, stoichiometry parity & consumeItem empty guard', () => {
+  const world = createVoxelCraftWorld({ seed: 4207 });
+  world.placeTorch(1, 45, 1);
+  for (let i = 2; i <= 17; i += 1) {
+    world.placeTorch(i, 45, 1);
+  }
+  assert.equal(world.isTorchVoxel(1, 45, 1), false, 'evicted 1st torch must be cleared when >16 torches placed');
+  assert.equal(world.getMat(1, 45, 1), 0);
+
+  const recipes = buildSmeltingRecipes();
+  const naRec = recipes.find((r) => r.id === 'ref_na_h2o');
+  assert.equal(naRec.outputs[0].key, 'NaOH', 'Na+H2O output must be NaOH (not NaCl)');
+  const feRec = recipes.find((r) => r.id === 'smelt_iron');
+  assert.equal(feRec.inputs.find((x) => x.key === 'Fe2O3').qty, 1);
+  assert.equal(feRec.inputs.find((x) => x.key === 'C').qty, 2);
+  const fuelRec = recipes.find((r) => r.id === 'refine_fuel');
+  assert.equal(fuelRec.outputs[0].qty, 1);
+
+  const inv = createCraftInventory(world.bank);
+  assert.equal(inv.consumeItem('W', 1), false, 'consumeItem must return false on empty stock');
+});

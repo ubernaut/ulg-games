@@ -266,3 +266,34 @@ html, body {
   border-color: rgba(251, 191, 36, 0.85);
   color: #fef3c7;
 }
+
+#fort-sbs-divider {
+  display: none;
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-1px);
+  background: rgba(15, 23, 42, 0.88);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+  z-index: 26;
+  pointer-events: none;
+}
+
+body.fortress-stereo #fort-sbs-divider { display: block; }
+body.fortress-stereo .fort-right,
+body.fortress-stereo .dwarf-labels { display: none !important; }
+body.fortress-stereo .fort-left {
+  width: 172px;
+  max-height: none;
+  top: 8px;
+  left: 8px;
+  bottom: auto;
+  height: auto;
+}
+body.fortress-stereo .fort-left .panel-body > *:not(#xr-btn-slot) { display: none; }
+body.fortress-stereo .fort-left .panel-body { padding: 6px 8px; gap: 4px; }
+@media (hover: hover) and (pointer: fine) {
+  body.fortress-stereo .ulg-touch-toggle { display: none; }
+}

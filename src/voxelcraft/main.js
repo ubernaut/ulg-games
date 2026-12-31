@@ -69,6 +69,7 @@ async function main() {
   const revealHud = () => {
     document.querySelector('.craft-hud')?.style.setProperty('visibility', 'visible');
     document.querySelector('.crosshair')?.style.setProperty('visibility', 'visible');
+    document.getElementById('craft-crosshair-r')?.style.setProperty('visibility', 'visible');
     document.getElementById('tool-bar')?.style.setProperty('visibility', 'visible');
     document.getElementById('hotbar')?.style.setProperty('visibility', 'visible');
   };
@@ -95,14 +96,27 @@ async function main() {
     controller.state.yaw = -0.10;
     controller.state.pitch = -0.14;
     const renderer = createVoxelRenderer(gpu.device, format, world, physics.physics);
-    const xrManager = createUlgWebXrManager({ mode: 'native-webgpu', device: gpu.device, canvas });
+    const syncCraftStereoUi = (m) => {
+      document.body.classList.toggle('craft-stereo', m === 'stereo-preview');
+    };
+    const xrManager = createUlgWebXrManager({
+      mode: 'native-webgpu',
+      device: gpu.device,
+      canvas,
+      onSessionChange: ({ mode }) => syncCraftStereoUi(mode)
+    });
     await xrManager.probeSupport();
+    syncCraftStereoUi(xrManager.getMode());
     const xrSlot = document.getElementById('xr-btn-slot');
     if (xrSlot) xrManager.mountVrButton(xrSlot);
     state.webxr = {
       getMode: () => xrManager.getMode(),
       isStereoActive: () => xrManager.isStereoActive(),
-      setStereoPreview: (v) => xrManager.setStereoPreview(v),
+      setStereoPreview: (v) => {
+        const m = xrManager.setStereoPreview(v);
+        syncCraftStereoUi(m);
+        return m;
+      },
       toggleVr: () => xrManager.toggleVr(),
       injectVirtualInput: (p) => xrManager.injectVirtualInput(p),
       getSupport: () => xrManager.getSupport()
@@ -221,7 +235,10 @@ async function main() {
 
     const toggleForge = () => {
       drawerEl.classList.toggle('hidden');
-      if (!drawerEl.classList.contains('hidden')) renderForgeDrawer();
+      if (!drawerEl.classList.contains('hidden')) {
+        controller.clearKeys();
+        renderForgeDrawer();
+      }
     };
     document.getElementById('btn-forge')?.addEventListener('click', toggleForge);
     document.getElementById('btn-close-forge')?.addEventListener('click', () => drawerEl.classList.add('hidden'));
@@ -378,8 +395,11 @@ async function main() {
       const hit = world.raycast(controller.getEyePos(), controller.getForward(), 10.0);
       if (!hit) return;
       const key = HOTBAR_MATERIAL_KEYS[state.selectedSlot];
-      physics.placeBlock(hit.placeX, hit.placeY, hit.placeZ, key);
-      audio.playBlockPlace(key);
+      const placed = physics.placeBlock(hit.placeX, hit.placeY, hit.placeZ, key, {
+        consume: true,
+        playerPos: controller.state.pos
+      });
+      if (placed) audio.playBlockPlace(key);
       renderHotbar();
     };
 
@@ -396,7 +416,9 @@ async function main() {
       ]
     });
 
+    const isFormEl = (el) => el && ['SELECT', 'INPUT', 'TEXTAREA', 'BUTTON'].includes(el.tagName);
     window.addEventListener('keydown', (e) => {
+      if (isFormEl(e.target) || isFormEl(document.activeElement)) return;
       if (e.code === 'KeyH') cycleHeatmap();
       if (e.code === 'KeyV') cycleVisor();
       if (e.code === 'KeyN') cycleSun();
@@ -603,6 +625,13 @@ async function main() {
 
       requestAnimationFrame(frame);
     };
+    window.addEventListener('beforeunload', () => {
+      xrManager?.dispose?.();
+      controller?.dispose?.();
+      renderer?.dispose?.();
+      physics?.dispose?.();
+      audio?.dispose?.();
+    });
     requestAnimationFrame(frame);
   } catch (err) {
     revealHud();

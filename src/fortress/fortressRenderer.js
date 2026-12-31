@@ -93,7 +93,7 @@ export function createFortressRenderer(device, format, world, physics) {
     try { cur?.destroy?.(); } catch {}
     return device.createBuffer({
       label: bufLabel,
-      size: Math.max(64, Math.ceil(byteSize * 1.35)),
+      size: (Math.max(64, Math.ceil(byteSize * 1.35)) + 3) & ~3,
       usage
     });
   }
@@ -421,8 +421,9 @@ export function createFortressRenderer(device, format, world, physics) {
 
     if (stereoActive && width >= 2) {
       const fwd = [cameraTarget[0] - cameraEye[0], cameraTarget[1] - cameraEye[1], cameraTarget[2] - cameraEye[2]];
-      // Diorama scale factor keeps tabletop miniature stereo depth rich & comfortable
-      const dioramaIpd = Math.max(0.28, (Number.isFinite(Number(ipdM)) ? Number(ipdM) : DEFAULT_IPD_M) * 8.5);
+      // Diorama scale factor keeps tabletop miniature stereo depth rich (allows ipdM === 0 mono testing)
+      const rawIpd = Number.isFinite(Number(ipdM)) && Number(ipdM) >= 0 ? Number(ipdM) : DEFAULT_IPD_M;
+      const dioramaIpd = rawIpd === 0 ? 0 : Math.max(0.28, rawIpd * 8.5);
       const poses = computeStereoEyePoses(cameraEye, fwd, [0, 1, 0], dioramaIpd);
       const halfAspect = Math.max(0.25, Math.floor(width * 0.5) / Math.max(1, height));
       const projS = mat4PerspectiveWebGpu(fovRad, halfAspect, 0.25, 210.0);

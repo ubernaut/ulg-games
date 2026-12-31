@@ -197,6 +197,19 @@ export function createFortressWorld({ seed = 9001 } = {}) {
   }
 
   function addLooseItem(x, y, z, matKey, kind) {
+    if (kind === 'stored') {
+      let storedCount = 0;
+      let firstStoredIdx = -1;
+      for (let i = 0; i < looseItems.length; i += 1) {
+        if (looseItems[i]?.kind === 'stored') {
+          if (firstStoredIdx < 0) firstStoredIdx = i;
+          storedCount += 1;
+        }
+      }
+      if (storedCount >= 32 && firstStoredIdx >= 0) {
+        looseItems.splice(firstStoredIdx, 1);
+      }
+    }
     looseItems.push({ id: nextItemId++, x, y, z, matKey, kind });
   }
 
@@ -394,7 +407,8 @@ export function createFortressWorld({ seed = 9001 } = {}) {
 
       if (y > 1 && getMat(x, y - 1, z) === 0) {
         setVoxel(x, y - 1, z, m, isMagma ? Math.max(basaltMelt + 20, t - 10) : 288.0);
-        setVoxel(x, y, z, 0, 293.15);
+        const isAquiferIntake = (x === 12 && y === 10 && z === 18 && floodgateOpen);
+        if (!isAquiferIntake) setVoxel(x, y, z, 0, 293.15);
         flowEvents += 1;
         onEvent?.({ type: 'flow', x, y: y - 1, z, prevX: x, prevY: y, prevZ: z, isMagma });
       } else {

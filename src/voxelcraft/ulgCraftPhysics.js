@@ -178,19 +178,26 @@ export function createCraftPhysics(device, world) {
     detonateBlast(x + 0.5, y + 0.5, z + 0.5, { radius: 2.8, energyJ: 6.5e5, heatJ, peakPressurePa: 2.2e6 });
   }
 
-  function triggerThermiteReaction(x, y, z) {
+  function triggerThermiteReaction(x, y, z, { preserveCrucible = false } = {}) {
     const rxn = queryMaterialReactions('Al', 'Fe2O3')[0] || null;
     lastRxnEquation = rxn?.equation || '2 Al + Fe2O3 -> Al2O3 + 2 Fe';
     reactionEvents += 1;
     thermiteReactions += 1;
-    world.setVoxel(x, y, z, world.ids.al2o3, 2150.0);
-    syncCellOccupancy(x, y, z);
+    const rx = x;
+    const ry = preserveCrucible && world.inBounds(x, y + 1, z) ? y + 1 : y;
+    const rz = z;
+    if (preserveCrucible) {
+      world.setTemp(x, y, z, Math.max(2150.0, world.getTemp(x, y, z)));
+    } else {
+      world.setVoxel(rx, ry, rz, world.ids.al2o3, 2150.0);
+      syncCellOccupancy(rx, ry, rz);
+    }
     // Spawn white-hot molten Fe droplets & Al2O3 slag per ULG2 stoichiometry
-    spawnBlockDebris(x, y + 0.6, z, 'Fe', 2480.0, [0, 4.8, 0], 28, 0.17);
-    spawnBlockDebris(x, y + 0.8, z, 'Al2O3', 2100.0, [0, 6.2, 0], 16, 0.16);
+    spawnBlockDebris(rx, ry + 0.6, rz, 'Fe', 2480.0, [0, 4.8, 0], 28, 0.17);
+    spawnBlockDebris(rx, ry + 0.8, rz, 'Al2O3', 2100.0, [0, 6.2, 0], 16, 0.16);
     const heatJ = Math.max(1.2e7, (rxn?.enthalpyJKg || 1.42e7) * 1.4);
     physics.injectBlastAndThermal({
-      posM: [x + 0.5, y + 1.0, z + 0.5],
+      posM: [rx + 0.5, ry + 1.0, rz + 0.5],
       radiusM: 4.2,
       energyJ: 8.5e5,
       peakPressurePa: 1.9e6,
@@ -198,10 +205,10 @@ export function createCraftPhysics(device, world) {
       impulseScale: 0.00028
     });
     // Heat immediate floor/neighbors below molten Fe
-    if (y > 1 && world.getMat(x, y - 1, z) !== 0 && world.getMat(x, y - 1, z) !== world.ids.W) {
+    if (!preserveCrucible && y > 1 && world.getMat(x, y - 1, z) !== 0 && world.getMat(x, y - 1, z) !== world.ids.W) {
       world.setTemp(x, y - 1, z, Math.min(2600, world.getTemp(x, y - 1, z) + 900));
     }
-    runCollapseCheck(x, y, z, 7);
+    if (!preserveCrucible) runCollapseCheck(x, y, z, 7);
     return { equation: lastRxnEquation, enthalpyJKg: rxn?.enthalpyJKg || 1.42e7 };
   }
 
@@ -236,9 +243,18 @@ export function createCraftPhysics(device, world) {
     }
   }
 
-  function placeBlock(x, y, z, matKey, { vitrified = false } = {}) {
+  function placeBlock(x, y, z, matKey, { vitrified = false, consume = false, playerPos = null } = {}) {
     if (!world.inBounds(x, y, z)) return false;
     const mId = world.idOf(matKey);
+    if (playerPos && mId !== world.ids.water) {
+      const px = playerPos[0], py = playerPos[1], pz = playerPos[2];
+      const overlaps =
+        x < px + 0.32 && x + 1 > px - 0.32 &&
+        y < py + 1.75 && y + 1 > py &&
+        z < pz + 0.32 && z + 1 > pz - 0.32;
+      if (overlaps) return false;
+    }
+    if (consume && !inventory.consumeItem(matKey, 1)) return false;
     const info = world.bank.getMaterialInfo(matKey);
     const initTemp = matKey === 'FeMgSiO4' ? 1720.0 : (matKey === 'H2O' ? 290.0 : 293.15);
     world.setVoxel(x, y, z, mId, initTemp, { vitrified });
@@ -406,7 +422,7 @@ export function createCraftPhysics(device, world) {
     if (!res.ok) return res;
     smeltedCount += 1;
     if (res.recipe.spawnThermite) {
-      triggerThermiteReaction(51, 22, 51);
+      triggerThermiteReaction(51, 22, 51, { preserveCrucible: true });
     } else {
       physics.injectBlastAndThermal({
         posM: [51.5, 22.8, 51.5],

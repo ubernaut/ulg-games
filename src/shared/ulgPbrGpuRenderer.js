@@ -1342,6 +1342,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     shadowExtent = 44.0,
     opaqueMeshes = [],
     translucentMeshes = [],
+    viewmodelMeshes = [],
     occluderMeshes = [],
     pointLights = [],
     lineBuffer = null,
@@ -1359,20 +1360,25 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     const emVec = packEmSensorUniformVec4(curEmState);
     const validVp = Boolean(
       viewport &&
+      (Array.isArray(viewport) || ArrayBuffer.isView(viewport)) &&
       viewport.length === 4 &&
       Number.isFinite(viewport[0]) &&
       Number.isFinite(viewport[1]) &&
       Number.isFinite(viewport[2]) &&
-      Number.isFinite(viewport[3]) &&
-      viewport[0] < w &&
-      viewport[1] < h &&
-      viewport[2] > 0 &&
-      viewport[3] > 0
+      Number.isFinite(viewport[3])
     );
-    const vx = validVp ? Math.min(w - 1, Math.max(0, Math.floor(viewport[0]))) : 0;
-    const vy = validVp ? Math.min(h - 1, Math.max(0, Math.floor(viewport[1]))) : 0;
-    const vw = validVp ? Math.max(1, Math.min(w - vx, Math.floor(viewport[2]))) : w;
-    const vh = validVp ? Math.max(1, Math.min(h - vy, Math.floor(viewport[3]))) : h;
+    let vx = 0, vy = 0, vw = w, vh = h;
+    let useVp = false;
+    if (validVp) {
+      const x0 = Math.max(0, Math.floor(viewport[0]));
+      const y0 = Math.max(0, Math.floor(viewport[1]));
+      const x1 = Math.min(w, Math.floor(viewport[0] + viewport[2]));
+      const y1 = Math.min(h, Math.floor(viewport[1] + viewport[3]));
+      if (x1 > x0 && y1 > y0) {
+        vx = x0; vy = y0; vw = x1 - x0; vh = y1 - y0;
+        useVp = true;
+      }
+    }
     const dynOff = (uniformSlot & 1) * EYE_UNIFORM_STRIDE;
 
     // Directional sun orthographic shadow matrix snapped to world texels to eliminate shimmer
@@ -1430,7 +1436,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
 
     const enc = device.createCommandEncoder({ label: `${label}-render` });
     const applyVp = (p) => {
-      if (viewport) {
+      if (useVp) {
         p.setViewport(vx, vy, vw, vh, 0, 1);
         p.setScissorRect(vx, vy, vw, vh);
       }
@@ -1571,6 +1577,33 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
       vPass.end();
     }
 
+    // Pass 5: Dedicated depth-cleared viewmodel pass (excluded from world shadow map & wall clipping)
+    if (viewmodelMeshes.length > 0) {
+      const vmPass = enc.beginRenderPass({
+        colorAttachments: [{ view: colorView, loadOp: 'load', storeOp: 'store' }],
+        depthStencilAttachment: {
+          view: depthView,
+          depthLoadOp: 'clear',
+          depthStoreOp: 'store',
+          depthClearValue: 1.0
+        }
+      });
+      applyVp(vmPass);
+      vmPass.setPipeline(solidPipe);
+      vmPass.setBindGroup(0, solidBg, [dynOff]);
+      for (const m of viewmodelMeshes) {
+        if (!m || !m.vertexBuf) continue;
+        vmPass.setVertexBuffer(0, m.vertexBuf);
+        if (m.indexBuf && m.indexCount > 0) {
+          vmPass.setIndexBuffer(m.indexBuf, m.indexFormat || 'uint32');
+          vmPass.drawIndexed(m.indexCount);
+        } else if (m.vertexCount > 0) {
+          vmPass.draw(m.vertexCount);
+        }
+      }
+      vmPass.end();
+    }
+
     device.queue.submit([enc.finish()]);
   }
 
@@ -1581,6 +1614,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     if (w < 2) {
       renderFrame({
         ...shared,
+        viewmodelMeshes: left.viewmodelMeshes ?? shared.viewmodelMeshes ?? [],
         colorView,
         width: w,
         height: h,
@@ -1605,6 +1639,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     const halfW = Math.floor(w * 0.5);
     renderFrame({
       ...shared,
+      viewmodelMeshes: left.viewmodelMeshes ?? shared.viewmodelMeshes ?? [],
       shadowCenter: stereoShadowCenter,
       colorView,
       width: w,
@@ -1619,6 +1654,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     });
     renderFrame({
       ...shared,
+      viewmodelMeshes: right.viewmodelMeshes ?? shared.viewmodelMeshes ?? [],
       shadowCenter: stereoShadowCenter,
       colorView,
       width: w,

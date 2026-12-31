@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFortressWorld, DESIG_MINE, FW_X, FW_Y, FW_Z } from '../../src/fortress/fortressWorld.js';
+import { createFortressDwarves } from '../../src/fortress/fortressDwarves.js';
 import {
   ALLOWED_DWARF_ACTIONS,
   buildDwarfPrompt,
@@ -187,4 +188,29 @@ test('Fortress Loop 6: floodgate sustains real aquifer intake (12,10,18) and nev
   w.stepFortressFluids(null, { maxUpdates: 250 });
   assert.equal(w.getMat(12, 10, 18), w.ids.water, 'real aquifer intake (12,10,18) must stay replenished when floodgate is open');
   assert.equal(countBogusPocket(), 1, 'bogus (34,12,20) pocket must conserve volume and never fabricate water');
+});
+
+test('Fortress Loop 8: downward aquifer guard, stored item cap <= 32 & HAUL reservation', () => {
+  const w = createFortressWorld({ seed: 9001 });
+  w.toggleFloodgate();
+  // Mine cell directly beneath real aquifer intake (12,10,18) -> intake must remain replenished
+  w.setVoxel(12, 9, 18, 0, 293.15);
+  w.stepFortressFluids(null, { maxUpdates: 120 });
+  assert.equal(w.getMat(12, 10, 18), w.ids.water, 'aquifer intake (12,10,18) must stay filled on downward drain');
+
+  // Cap 'stored' loose items at 32
+  for (let i = 0; i < 45; i += 1) w.addLooseItem(20, 10, 20, 'Fe2O3', 'stored');
+  const storedCount = w.looseItems.filter((it) => it.kind === 'stored').length;
+  assert.ok(storedCount <= 32, `stored looseItems exceeded cap: ${storedCount}`);
+
+  // HAUL reservation prevents two dwarves from claiming the same loose item
+  w.looseItems.length = 0;
+  w.addLooseItem(21, 10, 20, 'Fe2O3', 'ore');
+  const noopPhys = { syncCell: () => {}, syncFullOccupancy: () => {}, spawnRubble: () => {}, stokeSmelter: () => false, craftAtWorkshop: () => false, toggleFloodgate: () => false, getStats: () => ({ recentEvents: [] }) };
+  const noopBrain = { enqueueRequest: () => Promise.resolve(null), assignGoalPlan: () => {}, recordMemory: () => {}, runConversation: () => Promise.resolve(null) };
+  const colony = createFortressDwarves(w, noopPhys, noopBrain);
+  colony.assignGoalForAction(colony.dwarves[0], 'HAUL');
+  colony.assignGoalForAction(colony.dwarves[1], 'HAUL');
+  assert.ok(colony.dwarves[0].targetItem !== null, 'first dwarf reserves ore item');
+  assert.equal(colony.dwarves[1].targetItem, null, 'second dwarf must not claim reserved ore item');
 });

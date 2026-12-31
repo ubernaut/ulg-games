@@ -194,7 +194,12 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
     const existing = torches.findIndex((t) => t.x === x && t.y === y && t.z === z);
     if (existing >= 0) torches.splice(existing, 1);
     torches.push({ x, y, z });
-    if (torches.length > 16) torches.shift();
+    if (torches.length > 16) {
+      const evicted = torches.shift();
+      if (evicted && isTorchVoxel(evicted.x, evicted.y, evicted.z)) {
+        setVoxel(evicted.x, evicted.y, evicted.z, 0, 293.15);
+      }
+    }
     return true;
   }
 

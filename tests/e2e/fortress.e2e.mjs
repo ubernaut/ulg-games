@@ -99,13 +99,20 @@ test('ULG-Fortress M4 runs full PeerCompute Agent OS, dwarf conversations, flood
     window.__ULG_FORTRESS__.webxr.setStereoPreview(true);
   });
   await page.waitForTimeout(500);
-  const xrFort = await page.evaluate(() => ({
-    mode: window.__ULG_FORTRESS__.webxr.getMode(),
-    stereo: window.__ULG_FORTRESS__.webxr.isStereoActive(),
-    uncapturedErrors: window.__ULG_FORTRESS__.uncapturedErrors
-  }));
+  const xrFort = await page.evaluate(() => {
+    const rightEl = document.querySelector('.fort-right');
+    return {
+      mode: window.__ULG_FORTRESS__.webxr.getMode(),
+      stereo: window.__ULG_FORTRESS__.webxr.isStereoActive(),
+      stereoCls: document.body.classList.contains('fortress-stereo'),
+      rightHidden: rightEl ? getComputedStyle(rightEl).display === 'none' : false,
+      uncapturedErrors: window.__ULG_FORTRESS__.uncapturedErrors
+    };
+  });
   expect(xrFort.mode).toBe('stereo-preview');
   expect(xrFort.stereo).toBe(true);
+  expect(xrFort.stereoCls).toBe(true);
+  expect(xrFort.rightHidden).toBe(true);
   expect(xrFort.uncapturedErrors).toEqual([]);
   await page.screenshot({ path: 'test-results/fortress-05-sbs-stereo.png' });
   await page.evaluate(() => window.__ULG_FORTRESS__.webxr.setStereoPreview(false));

@@ -25,11 +25,14 @@ export function createPlayerController(canvas, world, {
   let lastX = 0;
   let lastY = 0;
 
+  const isFormEl = (el) => el && ['SELECT', 'INPUT', 'TEXTAREA', 'BUTTON'].includes(el.tagName);
   const onKeyDown = (e) => {
+    if (isFormEl(e.target) || isFormEl(document.activeElement)) return;
     keys.add(e.code);
     if (e.code === 'KeyF') state.flyMode = !state.flyMode;
   };
   const onKeyUp = (e) => keys.delete(e.code);
+  const onBlur = () => { keys.clear(); dragging = false; };
   const onMouseDown = (e) => {
     if (document.pointerLockElement === canvas) return;
     if (e.button === 0 || e.button === 1 || e.button === 2) {
@@ -55,6 +58,7 @@ export function createPlayerController(canvas, world, {
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onBlur);
   canvas.addEventListener('mousedown', onMouseDown);
   window.addEventListener('mouseup', onMouseUp);
   window.addEventListener('mousemove', onMouseMove);
@@ -164,6 +168,7 @@ export function createPlayerController(canvas, world, {
   function dispose() {
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
+    window.removeEventListener('blur', onBlur);
     canvas.removeEventListener('mousedown', onMouseDown);
     window.removeEventListener('mouseup', onMouseUp);
     window.removeEventListener('mousemove', onMouseMove);
@@ -177,6 +182,7 @@ export function createPlayerController(canvas, world, {
     setTouchMove,
     addLookDelta,
     triggerJump,
+    clearKeys: onBlur,
     dispose
   };
 }

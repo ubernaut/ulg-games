@@ -238,3 +238,29 @@ Build three demo games using the `ulg2` branch of ULG:
   - `roadrash-05-sbs-stereo.png` & `roadrash-loop.webm` (`00:09`): `.rash-dash` cleanly docked inside left eye (`12 / 12` single-line, zero seam straddling), minimal right-eye `Exit Stereo VR`, transparent windscreen with clear highway sightline, crisp 2 px divider.
   - `quake-04b-sbs-stereo.png` & `quake-05b-fallback-sbs.png`: Crisp full Quake & Slipgate Arena SBS stereo with 2 px center divider, mirrored per-eye `+` crosshair, hidden hints/banners, synced MPM debris in both eyes, clean 66 px fallback status bar.
   - `fortress-loop.webm` (22.3s) & `voxelcraft-loop.webm` (13.2s): Zero regressions.
+
+## 2026-12-31 — Loop 8: ULG-Craft & ULG-Fortress Audit Shortfalls Remediation & Pass 5 Viewmodel Renderer
+
+### Changes
+
+- **Shared (`ulgPbrGpuRenderer.js`):** Strict Array/TypedArray interval-clipped `viewport` validation; dedicated depth-cleared **Pass 5 (`viewmodelMeshes`)** excluded from Pass 0 shadow map and forwarded per-eye in `renderStereoFrame()`.
+- **ULG-Craft (`voxelRenderer.js`, `ulgCraftPhysics.js`, `voxelWorld.js`, `craftMetallurgy.js`, `playerController.js`, `voxelcraft.html`, `voxelcraft.css`, `voxelcraft/main.js`):** Added collinear-up `computeViewBasis()`, dual `pickBufL`/`pickBufR` pick buffers, diagonal `26°` 5-box held 3D pickaxe with dark coal collar rendered via Pass 5 (`±0.015` stereo convergence), `placeBlock()` `consume` + anti-trap player AABB check, `preserveCrucible: true` thermite demo so furnace `(51,22,51)` stays intact, torch `> 16` eviction cleanup, balanced `craftMetallurgy.js` equations (`smelt_iron`, `smelt_glass`/`refine_alumina`, `refine_fuel`, `ref_na_h2o`), `playerController` `isFormEl`/`blur`/`clearKeys()`/`dispose()`, `#craft-sbs-divider`, sibling `#craft-crosshair-r` (`25%`/`75%`), left-eye `#hotbar` compacted so all 10 slots fit unclipped (`flex: 1 1 0; width: auto;`), and desktop-stereo `.ulg-touch-toggle` hide.
+- **ULG-Fortress (`fortressRenderer.js`, `fortressWorld.js`, `fortressDwarves.js`, `ulgFortressPhysics.js`, `peercomputeDwarfBrain.js`, `fortress.html`, `fortress.css`, `fortress/main.js`):** 4-byte aligned `ensureGrowBuf`, `ipdM === 0` mono support, downward aquifer intake guard at `(12,10,18)`, `'stored'` `looseItems` cap (`<= 32`), `releaseTargetItem()` + `HAUL` `reservedBy` lock, `stokeSmelter` coal/ore & `craftAtWorkshop` real material gates (`brewery` wood, `forge` `Fe`/`Cu` ingot, `mason` stone, `carpenter` wood), `craftAtWorkshop` return-value gate before mood/log, leading `"` strip before `'{"action":"'` JSON prefix recovery, queue promise `null` resolution on `dispose()`, `#fort-sbs-divider`, shrink-wrapped `body.fortress-stereo .fort-left` (`bottom: auto; height: auto;`), desktop-stereo `.ulg-touch-toggle` hide, bottom-up speech-bubble anti-pileup clamping, and `blur`/`beforeunload` disposal.
+- **Tests:** Expanded `tests/unit/ulgCraftPhysics.test.mjs`, `tests/unit/ulgFortressPhysicsAndBrain.test.mjs`, `tests/e2e/voxelcraft.e2e.mjs`, and `tests/e2e/fortress.e2e.mjs`.
+
+### Verification
+
+- `npm test`: **39/39 passed** (`1174 ms`).
+- `npm run build`: **passed** (`vite v8.4.6`, `671 ms`).
+- `npm run test:e2e`: **10/10 passed** (`1.9m`, `0` errors; zero WebGPU validation errors on Pass 5 `viewmodelMeshes`). Craft + Fortress re-run after stereo CSS polish: **2/2 passed** (`34.4s`, `0` errors).
+- `npm run test:videocap`: **4/4 passed** (`59.2s`, `0` errors). All 4 Loop 8 WebMs + re-verified Craft/Fortress stereo SBS PNGs reviewed via `read_file`:
+  - `voxelcraft-loop.webm` (12.7s) & `voxelcraft-05-sbs-stereo.png`: Crisp diagonal Fe/Cu held 3D pickaxe with dark collar & twin tips in both flat and stereo eyes, zero wall clip, zero floating shadow, all 10 hotbar slots unclipped in left eye with zero `Touch UI` overlap.
+  - `fortress-loop.webm` (21.0s) & `fortress-05-sbs-stereo.png`: Clean bottom-up speech-bubble stacking with zero pileup; top-left `Exit Stereo VR` card shrink-wrapped cleanly with zero dark strip over the diorama.
+  - `quake-loop.webm` (13.5s): Clean Slipgate Complex load (88 FPS), LWIR Ironbow thermal (`00:07`), and unobstructed SBS stereo (`00:08`).
+  - `roadrash-loop.webm` (13.3s): Clean Pacific/Sierra transition, wipeout MPM sparks (`00:05–00:06`), crisp midnight-navy LWIR Ironbow (`00:08`), and cockpit SBS stereo (`00:09`; noted minor bottom-left `Touch UI` overlap to hide in desktop stereo in Loop 9 alongside remaining Loop 7 residuals).
+
+### Adversarial Audit Notes (Loop 7 residuals queued for Loop 9)
+
+- Road Rash `local-floor` rig height, Pacific ocean span (`minTrackX=-1090.69`), immediate wipeout finish priority, rival attack guards, garage pause/wrecked UI, dynamic `.em-scale-bar` gradient, lazy `roadOverlay` anchor, flexible stereo dash cols, desktop-stereo `.ulg-touch-toggle` hide.
+- Quake fallback sibling `#fb-crosshair-r`, left-eye status bar, `attachedProps`/`lastXr*`/`isFormEl`/`fireBlast()`/`!isXRActive()`, desktop-stereo `.ulg-touch-toggle` hide.
+- Fractional-DPR split parity (`Math.floor(fullW * 0.5) / dpr`), `ipdM <= 0.25` clamp in `computeStereoEyePoses`/`setSbsIpdM`, and modularity justifications for the 3 upstream `three-quake` monoliths (`gl_rsurf.js`, `gl_model.js`, `menu.js`).
