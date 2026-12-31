@@ -28,13 +28,25 @@ import {
 export const QUAKE_VOXEL_SIZE_U = 24;
 export const QUAKE_VOXEL_SIZE_M = QUAKE_VOXEL_SIZE_U / QUAKE_UNITS_PER_METER; // ~0.64 m
 
-// Shared global registry read synchronously by `world.js` and `pmove.js`
+// Shared global registry read synchronously by `world.js`, `pmove.js`, and weapon VFX hooks
 let _activeDestruction = null;
+let _onRocketTrailCb = null;
+let _lastTrailMs = 0;
 export function setActiveQuakeDestruction(mgr) {
   _activeDestruction = mgr;
 }
 export function getActiveQuakeDestruction() {
   return _activeDestruction;
+}
+export function setQuakeVfxCallbacks({ onRocketTrail = null } = {}) {
+  _onRocketTrailCb = onRocketTrail;
+}
+export function notifyQuakeRocketTrail(posQ, kind = 0) {
+  if (!_onRocketTrailCb || !posQ) return;
+  const now = performance.now();
+  if (now - _lastTrailMs < 42) return;
+  _lastTrailMs = now;
+  _onRocketTrailCb(posQ, kind);
 }
 
 /**
@@ -769,16 +781,29 @@ export function createQuakeDestructionManager({
       a.ttlS -= dtS;
       if (a.ttlS <= 0) { activeArcs.splice(i, 1); continue; }
       const alpha = Math.max(0.15, Math.min(1.0, a.ttlS / a.maxTtlS));
-      const segs = 8;
+      const segs = 9;
       let px = a.fromU[0], py = a.fromU[1], pz = a.fromU[2];
       for (let s = 1; s <= segs; s += 1) {
         const t = s / segs;
-        const j = s < segs ? 0.24 * Math.sin(t * Math.PI) : 0;
+        const j = s < segs ? 0.26 * Math.sin(t * Math.PI) : 0;
         const nx = a.fromU[0] + (a.toU[0] - a.fromU[0]) * t + (Math.random() - 0.5) * j * 2;
         const ny = a.fromU[1] + (a.toU[1] - a.fromU[1]) * t + (Math.random() - 0.5) * j * 2;
         const nz = a.fromU[2] + (a.toU[2] - a.fromU[2]) * t + (Math.random() - 0.5) * j * 2;
+        // Double-strand bright cyan/white plasma core
         out.push(px, py, pz, a.color[0], a.color[1], a.color[2], alpha);
-        out.push(nx, ny, nz, 0.92, 0.98, 1.0, alpha);
+        out.push(nx, ny, nz, 0.94, 0.99, 1.0, alpha);
+        out.push(px + 0.03, py + 0.02, pz, 1.0, 1.0, 1.0, alpha * 0.85);
+        out.push(nx - 0.03, ny - 0.02, nz, a.color[0], a.color[1], a.color[2], alpha * 0.85);
+        // Forked secondary branches arcing outward from the mid-sections
+        if (s === 3 || s === 6) {
+          const bx = nx + (Math.random() - 0.5) * 0.85;
+          const by = ny + (Math.random() - 0.5) * 0.75;
+          const bz = nz + (Math.random() - 0.5) * 0.85;
+          out.push(nx, ny, nz, a.color[0], a.color[1], a.color[2], alpha * 0.72);
+          out.push(bx, by, bz, 0.65, 0.92, 1.0, alpha * 0.35);
+          out.push(bx, by, bz, 0.65, 0.92, 1.0, alpha * 0.35);
+          out.push(bx + (Math.random() - 0.5) * 0.55, by + (Math.random() - 0.5) * 0.45, bz + (Math.random() - 0.5) * 0.55, 0.4, 0.8, 1.0, alpha * 0.12);
+        }
         px = nx; py = ny; pz = nz;
       }
     }

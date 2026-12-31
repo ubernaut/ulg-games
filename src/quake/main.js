@@ -24,7 +24,8 @@ import { Draw_CachePicFromPNG } from './engine/gl_draw.js';
 import { mountTouchControls } from '../shared/touchControls.js';
 import {
   createQuakeDestructionManager,
-  setActiveQuakeDestruction
+  setActiveQuakeDestruction,
+  setQuakeVfxCallbacks
 } from './ulgQuakeDestruction.js';
 import {
   QUAKE_OCC_CELL_M,
@@ -351,6 +352,21 @@ async function main() {
     propsManager = createQuakePropsManager({ scene, destructionManager: destruction });
     const decalsManager = createQuakeDecalManager(scene);
     const vfxManager = createQuakeVfxManager(scene);
+    setQuakeVfxCallbacks({
+      onRocketTrail(posQ, kind) {
+        vfxManager.spawnSmokePuff(posQ, kind === 0 ? 30 : 20, kind === 0 ? 0xa8a29e : 0x78716c, kind === 0 ? 0.44 : 0.32, 18);
+        if (kind === 0 && overlay?.physics) {
+          overlay.physics.injectBlastAndThermal({
+            posM: destruction.quakeToUlgPos(posQ),
+            radiusM: 1.2,
+            energyJ: 1.8e4,
+            peakPressurePa: 1.4e5,
+            heatJ: 4.5e5,
+            impulseScale: 0.00005
+          });
+        }
+      }
+    });
     destruction.setCallbacks({
       onCarved(occGrid) { overlay?.physics?.uploadSolidOccupancy(occGrid); },
       onSpawnDebris({ matKey, positions, velocities, tempK, radiusM }) {

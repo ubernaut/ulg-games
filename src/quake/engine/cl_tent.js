@@ -138,13 +138,16 @@ export function CL_ParseTEnt() {
 			S_StartSound( - 1, 0, cl_sfx_wizhit, pos, 1, 1 );
 			break;
 
-		case TE_KNIGHTSPIKE: // spike hitting wall
+		case TE_KNIGHTSPIKE: { // spike hitting wall
 			pos[ 0 ] = MSG_ReadCoord();
 			pos[ 1 ] = MSG_ReadCoord();
 			pos[ 2 ] = MSG_ReadCoord();
 			R_RunParticleEffect( pos, vec3_origin, 226, 20 );
+			const d = getActiveQuakeDestruction();
+			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 22, blastEnergyJ: 2.2e4, heatJ: 1.6e5, peakPressurePa: 3.2e5, weaponKind: 'bullet' } );
 			S_StartSound( - 1, 0, cl_sfx_knighthit, pos, 1, 1 );
 			break;
+		}
 
 		case TE_SPIKE: { // spike hitting wall
 			pos[ 0 ] = MSG_ReadCoord();

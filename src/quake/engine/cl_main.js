@@ -24,6 +24,7 @@ import { SIGNONS, MAX_DLIGHTS, MAX_EFRAGS, MAX_BEAMS, MAX_TEMP_ENTITIES,
 	NUM_CSHIFTS } from './client.js';
 import { anglemod, VectorCopy, VectorMA, AngleVectors } from './mathlib.js';
 import { R_RocketTrail, R_RemoveEfrags, R_EntityParticles } from './render.js';
+import { notifyQuakeRocketTrail } from '../ulgQuakeDestruction.js';
 import { CL_InitTEnts, CL_UpdateTEnts } from './cl_tent.js';
 import { host_frametime, realtime, Host_Error, Host_ShutdownServer, Host_ClearMemory, sv } from './host.js';
 import { SCR_EndLoadingPlaque, SCR_BeginLoadingPlaque } from './gl_screen.js';
@@ -811,6 +812,7 @@ function CL_LinkPacketEntities( frac ) {
 				if ( model.flags & 0x01 ) { // EF_ROCKET
 
 					R_RocketTrail( _peOldorg, ent.origin, 0 );
+					notifyQuakeRocketTrail( ent.origin, 0 );
 					const dl = CL_AllocDlight( s1.number );
 					VectorCopy( ent.origin, dl.origin );
 					dl.radius = 200;
@@ -819,6 +821,7 @@ function CL_LinkPacketEntities( frac ) {
 				} else if ( model.flags & 0x02 ) { // EF_GRENADE
 
 					R_RocketTrail( _peOldorg, ent.origin, 1 );
+					notifyQuakeRocketTrail( ent.origin, 1 );
 
 				} else if ( model.flags & 0x04 ) { // EF_GIB
 
