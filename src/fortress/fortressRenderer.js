@@ -145,13 +145,24 @@ export function createFortressRenderer(device, format, world, physics) {
             const baseV = targetV.length / SOLID_VERTEX_FLOATS;
             const sliceDim = ny >= maxY && f === 2 ? 0.94 : 1.0;
             const aoBase = f === 2 ? 1.0 : (f === 3 ? 0.65 : 0.84);
+            let surfaceTag = 0;
+            if (!isWater) {
+              if (m === world.ids.clay && (ny >= maxY || world.getMat(x, y + 1, z) === 0)) {
+                surfaceTag = 1; // Lush emerald hillside grass
+              } else if (m === world.ids.wood && y >= 10 && z >= 29) {
+                surfaceTag = 2; // Emerald tree foliage
+              } else if (x >= 13 && x <= 30 && z >= 13 && z <= 34 && y <= 12 && (m === world.ids.granite || m === world.ids.lime)) {
+                surfaceTag = 4; // Carved ashlar masonry inside Great Hall
+              }
+            }
             for (let c = 0; c < 4; c += 1) {
               const v = face.verts[c];
+              const aoPacked = isWater ? 1.0 : (surfaceTag * 2.0 + aoBase * sliceDim);
               targetV.push(
                 x + v[0], y + v[1] - (isWater && f === 2 && v[1] === 1 ? 0.14 : 0), z + v[2],
                 face.n[0], face.n[1], face.n[2],
                 face.uvs[c][0], face.uvs[c][1],
-                m - 1, aoBase * sliceDim, tempK, stressR
+                m - 1, aoPacked, tempK, stressR
               );
             }
             targetI.push(baseV, baseV + 2, baseV + 1, baseV, baseV + 3, baseV + 2);
@@ -187,6 +198,53 @@ export function createFortressRenderer(device, format, world, physics) {
       if (world.isStair(18, y, 18)) {
         pushBox(verts, idx, 18.5, y + 0.25, 18.18, 0.62, 0.08, 0.08, woodIdx, 293.15, 0.9);
         pushBox(verts, idx, 18.5, y + 0.72, 18.18, 0.62, 0.08, 0.08, woodIdx, 293.15, 0.9);
+      }
+    }
+
+    // Detailed multi-part 3D workshop sculptures & 4 glowing pillar braziers
+    if (activeZ >= 10) {
+      const cuIdx = world.ids.cu - 1;
+      const alIdx = world.ids.alumina - 1;
+      const coalIdx = world.ids.coal - 1;
+      const basaltIdx = world.ids.basalt - 1;
+      const waterIdx = world.ids.water - 1;
+      const limeIdx = world.ids.lime - 1;
+      // 1. Smelter hood, chimney flue & glowing hearth coals
+      const [sx, sy, sz] = world.smelterPos;
+      pushBox(verts, idx, sx + 0.5, sy + 1.15, sz + 0.5, 1.15, 0.35, 1.15, basaltIdx, 380, 0.95);
+      pushBox(verts, idx, sx + 0.5, sy + 1.75, sz + 0.5, 0.55, 1.0, 0.55, alIdx, 360, 0.95);
+      pushBox(verts, idx, sx + 0.5, sy + 0.65, sz + 0.85, 0.68, 0.36, 0.36, coalIdx, 1500, 1.0);
+      // 2. Anvil Forge: oak stump + horned Fe anvil + ember forge + quench barrel
+      const [fx, fy, fz] = world.forgePos;
+      pushBox(verts, idx, fx + 0.5, fy + 0.30, fz + 0.5, 0.48, 0.60, 0.48, woodIdx, 293.15, 0.9);
+      pushBox(verts, idx, fx + 0.5, fy + 0.76, fz + 0.5, 0.76, 0.24, 0.34, ironIdx, 360, 1.0);
+      pushBox(verts, idx, fx + 0.92, fy + 0.80, fz + 0.5, 0.24, 0.14, 0.16, ironIdx, 380, 1.0);
+      pushBox(verts, idx, fx + 1.35, fy + 0.55, fz + 0.5, 0.52, 0.52, 0.52, coalIdx, 1180, 1.0);
+      pushBox(verts, idx, fx - 0.35, fy + 0.35, fz + 0.5, 0.44, 0.64, 0.44, woodIdx, 293.15, 0.9);
+      pushBox(verts, idx, fx - 0.35, fy + 0.66, fz + 0.5, 0.36, 0.08, 0.36, waterIdx, 290, 1.0);
+      // 3. Copper Brewery: bulbous alembic still, condenser pipe & oak casks
+      const [bx, by, bz] = world.breweryPos;
+      pushBox(verts, idx, bx + 0.5, by + 0.55, bz + 0.5, 0.68, 0.90, 0.68, cuIdx, 340, 1.0);
+      pushBox(verts, idx, bx + 0.5, by + 1.25, bz + 0.5, 0.34, 0.58, 0.34, cuIdx, 320, 1.0);
+      pushBox(verts, idx, bx + 0.88, by + 1.10, bz + 0.5, 0.52, 0.12, 0.12, cuIdx, 300, 1.0);
+      pushBox(verts, idx, bx + 1.05, by + 0.32, bz + 0.5, 0.42, 0.60, 0.42, woodIdx, 293.15, 0.9);
+      // 4. Mason stone bench & Carpenter sawbench
+      const [mx, my, mz] = world.masonPos;
+      pushBox(verts, idx, mx + 0.5, my + 0.42, mz + 0.5, 0.95, 0.22, 0.72, limeIdx, 293.15, 1.0);
+      pushBox(verts, idx, mx + 0.5, my + 0.66, mz + 0.5, 0.48, 0.26, 0.48, (world.ids.granite - 1), 293.15, 0.95);
+      const [cx, cy, cz] = world.carpenterPos;
+      pushBox(verts, idx, cx + 0.5, cy + 0.42, cz + 0.5, 1.0, 0.20, 0.68, woodIdx, 293.15, 1.0);
+      pushBox(verts, idx, cx + 0.5, cy + 0.58, cz + 0.5, 0.82, 0.10, 0.24, woodIdx, 293.15, 0.95);
+      // 5. Loam Farm rows + plump-helmet mushrooms
+      const [pmx, pmy, pmz] = world.farmPos;
+      pushBox(verts, idx, pmx + 0.30, pmy + 0.20, pmz + 0.30, 0.20, 0.32, 0.20, alIdx, 305, 1.0);
+      pushBox(verts, idx, pmx + 0.30, pmy + 0.42, pmz + 0.30, 0.30, 0.16, 0.30, cuIdx, 300, 1.0);
+      pushBox(verts, idx, pmx + 0.75, pmy + 0.18, pmz + 0.72, 0.18, 0.28, 0.18, alIdx, 305, 1.0);
+      pushBox(verts, idx, pmx + 0.75, pmy + 0.36, pmz + 0.72, 0.26, 0.14, 0.26, cuIdx, 300, 1.0);
+      // 6. 4 Iron Pillar Braziers lighting the Great Hall
+      for (const [tx, tz] of [[17, 17], [26, 17], [17, 22], [26, 22]]) {
+        pushBox(verts, idx, tx + 0.5, 12.15, tz + 0.5, 0.58, 0.24, 0.58, ironIdx, 380, 1.0);
+        pushBox(verts, idx, tx + 0.5, 12.38, tz + 0.5, 0.40, 0.28, 0.40, coalIdx, 1380, 1.0);
       }
     }
 
@@ -254,7 +312,24 @@ export function createFortressRenderer(device, format, world, physics) {
   }
 
   let lastInvVP = null;
+  let lastVP = null;
   let lastEye = [22, 24, 42];
+
+  function projectWorldToScreen(worldPos, width, height) {
+    if (!lastVP || !Array.isArray(worldPos)) return null;
+    const x = worldPos[0], y = worldPos[1], z = worldPos[2];
+    const cx = lastVP[0] * x + lastVP[4] * y + lastVP[8] * z + lastVP[12];
+    const cy = lastVP[1] * x + lastVP[5] * y + lastVP[9] * z + lastVP[13];
+    const cz = lastVP[2] * x + lastVP[6] * y + lastVP[10] * z + lastVP[14];
+    const cw = lastVP[3] * x + lastVP[7] * y + lastVP[11] * z + lastVP[15];
+    if (cw <= 0.01) return null;
+    const nx = cx / cw, ny = cy / cw, nz = cz / cw;
+    if (nx < -1.05 || nx > 1.05 || ny < -1.05 || ny > 1.05 || nz < 0 || nz > 1) return null;
+    return {
+      x: (nx * 0.5 + 0.5) * width,
+      y: (0.5 - ny * 0.5) * height
+    };
+  }
 
   function render({
     colorView,
@@ -305,12 +380,23 @@ export function createFortressRenderer(device, format, world, physics) {
     const proj = mat4PerspectiveWebGpu((50 * Math.PI) / 180, aspect, 0.25, 210.0);
     const viewProj = mat4Mul(proj, view);
     const invViewProj = mat4Invert(viewProj);
+    lastVP = viewProj;
     lastInvVP = invViewProj;
     lastEye = cameraEye;
 
     const opaqueMeshes = [];
     if (opaquePart) opaqueMeshes.push(opaquePart);
     if (dynPart) opaqueMeshes.push(dynPart);
+
+    const pointLights = [
+      { pos: [world.smelterPos[0] + 0.5, world.smelterPos[1] + 0.9, world.smelterPos[2] + 0.5], radius: 2.2, tempK: 1520, intensity: 1.15, flicker: 0.10 },
+      { pos: [world.forgePos[0] + 1.3, world.forgePos[1] + 0.9, world.forgePos[2] + 0.5], radius: 1.8, tempK: 1220, intensity: 0.85, flicker: 0.10 },
+      { pos: [17.5, 12.6, 17.5], radius: 1.6, tempK: 1360, intensity: 0.85, flicker: 0.12 },
+      { pos: [26.5, 12.6, 17.5], radius: 1.6, tempK: 1360, intensity: 0.85, flicker: 0.12 },
+      { pos: [17.5, 12.6, 22.5], radius: 1.6, tempK: 1360, intensity: 0.85, flicker: 0.12 },
+      { pos: [26.5, 12.6, 22.5], radius: 1.6, tempK: 1360, intensity: 0.85, flicker: 0.12 },
+      { pos: [21.5, 4.0, 9.5], radius: 3.8, tempK: 1720, intensity: 1.25, flicker: 0.06 }
+    ];
 
     pbr.renderFrame({
       colorView,
@@ -332,6 +418,7 @@ export function createFortressRenderer(device, format, world, physics) {
       groundCol: [0.12, 0.10, 0.09],
       opaqueMeshes,
       translucentMeshes: transPart ? [transPart] : [],
+      pointLights,
       lineBuffer: lineBuf,
       drawMpm: true,
       drawVolumetric: true
@@ -349,6 +436,7 @@ export function createFortressRenderer(device, format, world, physics) {
   return {
     render,
     pickVoxelOnSlice: (ndcX, ndcY, sliceY) => (lastInvVP ? pickVoxelOnSlice(ndcX, ndcY, sliceY, lastInvVP, lastEye) : null),
+    projectWorldToScreen,
     setEmSensorPreset: (presetKey) => pbr.setEmSensorPreset(presetKey),
     getEmSensorState: () => pbr.getEmSensorState(),
     dispose

@@ -38,6 +38,7 @@ async function main() {
   const selNameEl = document.getElementById('selected-dwarf-name');
   const overseerInput = document.getElementById('overseer-input');
   const chronicleEl = document.getElementById('chronicle');
+  const labelsEl = document.getElementById('dwarf-labels');
   const btnFloodgate = document.getElementById('btn-floodgate');
   const btnVisor = document.getElementById('btn-visor');
 
@@ -55,7 +56,7 @@ async function main() {
     ready: false,
     webgpuReady: false,
     uncapturedErrors: [],
-    activeZ: 14,
+    activeZ: 12,
     tool: 'mine',
     heatmapMode: 0,
     visorIdx: 0,
@@ -123,10 +124,10 @@ async function main() {
     state.dwarves = colony.dwarves;
 
     const cam = {
-      target: [22.0, 10.2, 21.0],
+      target: [21.5, 10.2, 20.5],
       yaw: 0.56,
-      pitch: 0.64,
-      dist: 36.0
+      pitch: 0.62,
+      dist: 29.0
     };
     const keys = new Set();
     let dragging = false;
@@ -376,6 +377,22 @@ async function main() {
 
       state.frames += 1;
       fpsAccum += dt; fpsCount += 1;
+
+      if (labelsEl && state.frames % 2 === 0) {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        let html = '';
+        for (const d of colony.dwarves) {
+          if (d.pos[1] > state.activeZ + 1.2) continue;
+          const pt = renderer.projectWorldToScreen([d.pos[0], d.pos[1] + 1.55, d.pos[2]], vw, vh);
+          if (!pt || pt.x < 240 || pt.x > vw - 310 || pt.y < 18 || pt.y > vh - 20) continue;
+          const first = d.name.split(' ')[0];
+          const bubble = d.speech ? `: "${d.speech.slice(0, 34)}${d.speech.length > 34 ? '…' : ''}"` : '';
+          const esc = `${first}${bubble}`.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
+          html += `<div class="dwarf-tag${d.speech ? ' speaking' : ''}" style="left:${pt.x.toFixed(1)}px;top:${pt.y.toFixed(1)}px">${esc}</div>`;
+        }
+        labelsEl.innerHTML = html;
+      }
 
       if (now - lastHud >= 0.25) {
         lastHud = now;

@@ -55,6 +55,9 @@ struct FrameUniforms {
   viewport: vec4<f32>,       // x = width, y = height, z = near, w = far
   em_sensor: vec4<f32>,      // x = log10Min, y = log10Max, z = active(0/1), w = gain
   shadow_cfg: vec4<f32>,     // x = shadowEnabled(0/1), y = bias, z = texSize, w = pcfScale
+  light_meta: vec4<f32>,     // x = activePointLightCount (0..8)
+  point_pos_rad: array<vec4<f32>, 8>,  // xyz = world pos (m), w = light radius (m)
+  point_temp_str: array<vec4<f32>, 8>, // x = tempK, y = intensityScale, z = flickerAmp, w = 0
 };
 `;
 
@@ -261,13 +264,18 @@ fn fs_solid(inp: VOut) -> @location(0) vec4<f32> {
   let temp_k = inp.mat_info.z;
   let stress = clamp(inp.mat_info.w, 0.0, 1.5);
   let t_melt = max(250.0, mat.thermo.x);
-  let ao = clamp(inp.mat_info.y, 0.25, 1.0);
+  // Backward-compatible ecological surface tag packed above ao: floor(mat_info.y * 0.5)
+  //   0 = default ULG procedural, 1 = grass-top soil, 2 = forest foliage canopy,
+  //   3 = warm coastal silica sand, 4 = fortress carved ashlar masonry, 5 = fractured cracks
+  let surface_tag = floor(max(0.0, inp.mat_info.y) * 0.5);
+  let ao = clamp(inp.mat_info.y - surface_tag * 2.0, 0.25, 1.0);
 
   let seed_off = vec2<f32>(inp.mat_info.x * 5.7, inp.mat_info.x * 2.3);
   let fine = fbm2(tri_uv * 4.5 + seed_off);
   let coarse = fbm2(tri_uv * 1.15 + seed_off * 0.4);
   var tex_mod = 1.0;
   var rough_mod = 0.0;
+  var base_rgb = mat.pbr0.xyz;
 
   if (metallic > 0.5) {
     // Brushed/hammered plate grain for forged metals
@@ -294,8 +302,49 @@ fn fs_solid(inp: VOut) -> @location(0) vec4<f32> {
   let edge_u = min(fract(inp.uv.x), 1.0 - fract(inp.uv.x));
   let edge_v = min(fract(inp.uv.y), 1.0 - fract(inp.uv.y));
   let bevel = smoothstep(0.0, 0.048, min(edge_u, edge_v));
-  var albedo_lin = clamp(mat.pbr0.xyz * tex_mod * mix(0.80, 1.0, bevel), vec3<f32>(0.015), vec3<f32>(0.98));
-  let roughness = clamp(base_rough + rough_mod, 0.06, 0.98);
+  var albedo_lin = clamp(base_rgb * tex_mod * mix(0.80, 1.0, bevel), vec3<f32>(0.015), vec3<f32>(0.98));
+  var roughness = clamp(base_rough + rough_mod, 0.06, 0.98);
+
+  if (surface_tag > 0.5 && surface_tag < 1.5) {
+    // Tag 1: Lush Grass-Top Soil
+    let grass_col = mix(vec3<f32>(0.09, 0.30, 0.06), vec3<f32>(0.21, 0.44, 0.08), clamp(fine * 0.75 + coarse * 0.35, 0.0, 1.0));
+    if (n.y > 0.65) {
+      albedo_lin = grass_col * mix(0.82, 1.0, bevel);
+      roughness = 0.88;
+    } else if (abs(n.y) < 0.5) {
+      let edge_jag = 0.70 + (value_noise2(vec2<f32>(inp.uv.x * 6.0 + inp.world_pos.x + inp.world_pos.z, 2.3)) - 0.5) * 0.18;
+      let is_rim = smoothstep(edge_jag - 0.08, edge_jag + 0.04, inp.uv.y);
+      let loam = base_rgb * vec3<f32>(0.68, 0.60, 0.52) * tex_mod;
+      albedo_lin = mix(loam, grass_col, is_rim) * mix(0.82, 1.0, bevel);
+      roughness = 0.90;
+    }
+  } else if (surface_tag > 1.5 && surface_tag < 2.5) {
+    // Tag 2: Forest Foliage Canopy
+    let leaf = fbm2(tri_uv * 6.5 + seed_off);
+    let pocket = hash21(floor(tri_uv * 7.0) + seed_off * 0.7);
+    let leaf_col = mix(vec3<f32>(0.04, 0.21, 0.05), vec3<f32>(0.15, 0.39, 0.08), clamp(leaf * 0.7 + pocket * 0.35, 0.0, 1.0));
+    albedo_lin = leaf_col * mix(0.72, 1.0, bevel);
+    roughness = 0.86;
+  } else if (surface_tag > 2.5 && surface_tag < 3.5) {
+    // Tag 3: Warm Coastal Silica Sand
+    let grain = hash21(floor(tri_uv * 16.0) + seed_off);
+    albedo_lin = vec3<f32>(0.68, 0.57, 0.36) * (0.84 + 0.24 * fine + (grain - 0.5) * 0.10) * mix(0.86, 1.0, bevel);
+    roughness = 0.88;
+  } else if (surface_tag > 3.5 && surface_tag < 4.5) {
+    // Tag 4: Fortress Carved Ashlar Masonry
+    let row_y = floor(inp.world_pos.y * 2.0);
+    let ash_u = fract(tri_uv.x * 1.0 + select(0.0, 0.5, (i32(row_y) & 1) == 1));
+    let ash_v = fract(tri_uv.y * 2.0);
+    let mortar = smoothstep(0.0, 0.06, min(min(ash_u, 1.0 - ash_u), min(ash_v, 1.0 - ash_v)));
+    let speck = hash21(floor(vec2<f32>(ash_u * 4.0 + row_y, ash_v * 4.0)) + seed_off);
+    albedo_lin = clamp(base_rgb * (0.76 + 0.18 * fine + 0.10 * speck) * mix(0.46, 1.0, mortar), vec3<f32>(0.02), vec3<f32>(0.92));
+    roughness = clamp(base_rough + (1.0 - mortar) * 0.15, 0.25, 0.96);
+  } else if (surface_tag > 4.5) {
+    // Tag 5: Fracture / Mining Crack Overlay
+    let ridge = abs(fbm2(inp.uv * 5.2 + seed_off) - 0.5) * 2.0;
+    let crack = smoothstep(0.03, 0.16, ridge);
+    albedo_lin = albedo_lin * mix(0.18, 1.0, crack);
+  }
 
   // Ice vs liquid visual shift for frozen H2O below ULG T_melt
   if (t_melt < 300.0 && temp_k < t_melt) {
@@ -325,6 +374,18 @@ fn fs_solid(inp: VOut) -> @location(0) vec4<f32> {
 
   var col = direct + ambient;
 
+  // Dynamic ULG2 blackbody point lights (furnaces, magma vents, pillar braziers, torches)
+  let n_lights = i32(min(8.0, max(0.0, fu.light_meta.x)));
+  for (var li = 0; li < 8; li = li + 1) {
+    if (li >= n_lights) { break; }
+    let lp = fu.point_pos_rad[li];
+    let lt = fu.point_temp_str[li];
+    let flicker = 1.0 + sin(fu.cam_pos_time.w * 7.3 + f32(li) * 2.1) * lt.z;
+    col = col + ulg_pbr_blackbody_point_light(
+      inp.world_pos, n, v, lp.xyz, lp.w, lt.x, albedo_lin, f0_rgb, metallic, roughness, 0.0
+    ) * (lt.y * flicker);
+  }
+
   // Real Kirchhoff blackbody incandescence + magma crack veins when exceeding T_melt
   var emiss = ulg_thermal_emission_lin(temp_k, 0.0);
   if (temp_k > t_melt && t_melt > 700.0 && metallic < 0.5) {
@@ -333,8 +394,9 @@ fn fs_solid(inp: VOut) -> @location(0) vec4<f32> {
   }
   col = col + emiss;
 
-  // Full ULG2 EM-spectrum sensor remap (bit-exact passthrough when fu.em_sensor.z < 0.5)
-  col = em_sensor_map_rgb(col, temp_k, stress * 0.2, max(0.0, (temp_k - 1200.0) * 0.0005), mat.em.x * 0.0, 0.0);
+  // Full ULG2 EM-spectrum sensor remap with subtle solar/AO radiative temperature contrast for FLIR IR
+  let t_rad = temp_k + shadow_vis * max(0.0, dot(n, l)) * 22.0 - (1.0 - ao) * 14.0 + (fine - 0.5) * 6.0;
+  col = em_sensor_map_rgb(col, t_rad, stress * 0.2, max(0.0, (temp_k - 1200.0) * 0.0005), 0.0, 0.0);
 
   // Exponential distance atmospheric haze (only in VIS mode)
   let dist = length(inp.world_pos - fu.cam_pos_time.xyz);
@@ -435,7 +497,7 @@ fn fs_tr(inp: VOut) -> @location(0) vec4<f32> {
 
   let foam = select(0.0, (1.0 - smoothstep(0.0, 0.35, water_thick)) * 0.38, is_liquid);
   var col = mix(refracted, ibl_refl, clamp(f.r * 1.15 + 0.06, 0.06, 0.85)) + sun_spec + vec3<f32>(0.75, 0.82, 0.90) * foam;
-  col = em_sensor_map_rgb(col, inp.mat_info.z, 0.0, 0.0, 0.0, 0.0);
+  col = em_sensor_map_rgb(col, inp.mat_info.z - 16.0, 0.0, 0.0, 0.0, 0.0);
   let alpha = select(clamp(0.45 + f.r * 0.45, 0.35, 0.92), 0.96, is_liquid);
   return vec4<f32>(ulg_linear_to_srgb(ulg_aces_filmic(col)), alpha);
 }
@@ -502,7 +564,7 @@ fn vs_shard(vin: ShardIn, @builtin(instance_index) iid: u32) -> ShardOut {
   let spin_rate = select(0.15, clamp(spd * 1.1, 0.6, 8.5), spd > 0.35);
   let rot = rot_axis_angle(axis, fi * 1.7 + fu.cam_pos_time.w * spin_rate * select(1.0, 0.08, spd < 0.25));
 
-  let rad = clamp(p.f2_r.w * 0.85, 0.035, 0.45);
+  let rad = clamp(p.f2_r.w * 0.85, 0.014, 0.42);
   let stretch = 1.0 + clamp(p.c0_mf.w, 0.0, 1.0) * clamp(spd * 0.08, 0.0, 0.85);
   let scaled = vec3<f32>(vin.local_pos.x, vin.local_pos.y * stretch, vin.local_pos.z) * rad;
   let wp = p.pos_m.xyz + rot * scaled;
@@ -529,7 +591,7 @@ fn fs_shard(inp: ShardOut) -> @location(0) vec4<f32> {
 
   let rough = clamp(mix(mat.pbr1.w, 0.09, melt_f), 0.06, 0.95);
   let metallic = clamp(mat.pbr0.w, 0.0, 1.0);
-  let albedo = mat.pbr0.xyz * mix(1.0, 0.68, dmg * 0.65);
+  let albedo = mat.pbr0.xyz * mix(1.0, 0.50, dmg * 0.8);
 
   var col = ulg_pbr_direct(n, v, l, albedo, mat.pbr1.xyz, metallic, rough, vec3<f32>(3.0, 2.85, 2.55));
   let r_dir = reflect(-v, n);
@@ -540,9 +602,15 @@ fn fs_shard(inp: ShardOut) -> @location(0) vec4<f32> {
   let k_d = (vec3<f32>(1.0) - f_env) * (1.0 - metallic);
   col = col + k_d * albedo * ibl_diff * 0.78 + f_env * ibl_spec * (1.0 - rough * 0.3);
   let shard_shade = 0.52 + 0.48 * max(0.0, dot(n, normalize(l + v)));
-  col = col + ulg_thermal_emission_lin(temp_k, 0.0) * 0.42 * shard_shade;
-  let em_temp = mix(max(293.15, temp_k * 0.48), temp_k, shard_shade);
-  col = em_sensor_map_rgb(col, em_temp, melt_f * 0.3, max(0.0, (temp_k - 1000.0) * 0.0008), 0.0, 0.0);
+  let hot_gate = smoothstep(900.0, 1250.0, temp_k);
+  col = col + ulg_thermal_emission_lin(temp_k, 0.0) * 0.42 * shard_shade * hot_gate;
+  if (fu.em_sensor.z >= 0.5) {
+    let ir_emiss = mix(0.86, 0.30, metallic);
+    let t_shard = temp_k + (shard_shade - 0.5) * 70.0;
+    let mapped = em_sensor_map_rgb(col, t_shard, melt_f * 0.3, max(0.0, (temp_k - 1000.0) * 0.0008), 0.0, 0.0);
+    let cool_relief = mix(0.22 + 0.58 * shard_shade * ir_emiss, 1.0, smoothstep(340.0, 750.0, temp_k));
+    col = mapped * cool_relief;
+  }
   return vec4<f32>(ulg_linear_to_srgb(ulg_aces_filmic(col)), 1.0);
 }
 `;
@@ -788,7 +856,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
 } = {}) {
   const frameBuf = device.createBuffer({
     label: `${label}-frame-uniform`,
-    size: 384,
+    size: 640,
     usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST
   });
 
@@ -1127,7 +1195,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     }
   }
 
-  const uniformF32 = new Float32Array(96);
+  const uniformF32 = new Float32Array(160);
   const defaultEm = createDefaultEmSensorState();
   let curEmState = defaultEm;
 
@@ -1136,7 +1204,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
       curEmState = createDefaultEmSensorState();
       return curEmState;
     }
-    const resolved = resolveEmSensorPreset(presetKey, { gain: presetKey === 'ir' ? 0.45 : 0.75 });
+    const resolved = resolveEmSensorPreset(presetKey, { gain: presetKey === 'ir' ? 0.52 : 0.75 });
     if (resolved) curEmState = resolved;
     return curEmState;
   }
@@ -1164,6 +1232,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     opaqueMeshes = [],
     translucentMeshes = [],
     occluderMeshes = [],
+    pointLights = [],
     lineBuffer = null,
     drawMpm = true,
     drawVolumetric = true
@@ -1197,6 +1266,27 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     uniformF32[77] = 0.0022;
     uniformF32[78] = SHADOW_MAP_SIZE;
     uniformF32[79] = 1.25;
+    const activeLights = Array.isArray(pointLights) ? pointLights.slice(0, 8) : [];
+    uniformF32[80] = activeLights.length;
+    uniformF32[81] = 0; uniformF32[82] = 0; uniformF32[83] = 0;
+    for (let i = 0; i < 8; i += 1) {
+      const po = 84 + i * 4;
+      const to = 116 + i * 4;
+      const lgt = activeLights[i];
+      if (lgt && Array.isArray(lgt.pos)) {
+        uniformF32[po + 0] = Number(lgt.pos[0]) || 0;
+        uniformF32[po + 1] = Number(lgt.pos[1]) || 0;
+        uniformF32[po + 2] = Number(lgt.pos[2]) || 0;
+        uniformF32[po + 3] = Math.max(0.2, Number(lgt.radius) || 2.0);
+        uniformF32[to + 0] = Math.max(800, Number(lgt.tempK) || 1400);
+        uniformF32[to + 1] = Math.max(0, Number(lgt.intensity ?? 1.0));
+        uniformF32[to + 2] = Math.max(0, Number(lgt.flicker ?? 0.08));
+        uniformF32[to + 3] = 0;
+      } else {
+        uniformF32[po + 0] = 0; uniformF32[po + 1] = 0; uniformF32[po + 2] = 0; uniformF32[po + 3] = 0;
+        uniformF32[to + 0] = 0; uniformF32[to + 1] = 0; uniformF32[to + 2] = 0; uniformF32[to + 3] = 0;
+      }
+    }
     device.queue.writeBuffer(frameBuf, 0, uniformF32);
 
     const enc = device.createCommandEncoder({ label: `${label}-render` });

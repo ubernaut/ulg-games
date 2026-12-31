@@ -5,6 +5,7 @@
 
 import { GPU_BUFFER_USAGE } from '@ulg/src/runtime/unified/unifiedAbi.js';
 import {
+  SOLID_VERTEX_FLOATS,
   createUlgPbrGpuRenderer,
   mat4Invert,
   mat4LookAt,
@@ -12,6 +13,39 @@ import {
   mat4PerspectiveWebGpu
 } from '../shared/ulgPbrGpuRenderer.js';
 import { buildChunkGeometry } from './chunkMesher.js';
+
+const UNIT_BOX_FACES = [
+  { n: [1, 0, 0],  v: [[1, 0, 0], [1, 0, 1], [1, 1, 1], [1, 1, 0]] },
+  { n: [-1, 0, 0], v: [[0, 0, 1], [0, 0, 0], [0, 1, 0], [0, 1, 1]] },
+  { n: [0, 1, 0],  v: [[0, 1, 0], [1, 1, 0], [1, 1, 1], [0, 1, 1]] },
+  { n: [0, -1, 0], v: [[0, 0, 1], [1, 0, 1], [1, 0, 0], [0, 0, 0]] },
+  { n: [0, 0, 1],  v: [[1, 0, 1], [0, 0, 1], [0, 1, 1], [1, 1, 1]] },
+  { n: [0, 0, -1], v: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]] }
+];
+
+function pushCamBox(verts, idx, eyePos, right, up, fwd, ox, oy, oz, sx, sy, sz, matRowIdx, tempK = 293.15) {
+  const xform = (lx, ly, lz) => [
+    eyePos[0] + right[0] * lx + up[0] * ly + fwd[0] * lz,
+    eyePos[1] + right[1] * lx + up[1] * ly + fwd[1] * lz,
+    eyePos[2] + right[2] * lx + up[2] * ly + fwd[2] * lz
+  ];
+  const nXform = (nx, ny, nz) => [
+    right[0] * nx + up[0] * ny + fwd[0] * nz,
+    right[1] * nx + up[1] * ny + fwd[1] * nz,
+    right[2] * nx + up[2] * ny + fwd[2] * nz
+  ];
+  for (const f of UNIT_BOX_FACES) {
+    const baseV = verts.length / SOLID_VERTEX_FLOATS;
+    const wn = nXform(f.n[0], f.n[1], f.n[2]);
+    for (let c = 0; c < 4; c += 1) {
+      const p = f.v[c];
+      const wp = xform(ox + (p[0] - 0.5) * sx, oy + (p[1] - 0.5) * sy, oz + (p[2] - 0.5) * sz);
+      verts.push(wp[0], wp[1], wp[2], wn[0], wn[1], wn[2], p[0], p[1], matRowIdx, 1.0, tempK, 0.0);
+    }
+    // det([right, up, fwd]) = -1 in right-handed lookAt basis, so swap winding to outward CCW
+    idx.push(baseV, baseV + 1, baseV + 2, baseV, baseV + 2, baseV + 3);
+  }
+}
 
 function makeBoxLines(x, y, z, col = [1, 1, 1, 0.9]) {
   const e = 0.015;
@@ -84,6 +118,16 @@ export function createVoxelRenderer(device, format, world, physics) {
     size: 24 * 28,
     usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST
   });
+  const pickVertBuf = device.createBuffer({
+    label: 'ulg-craft-pick-vb',
+    size: 72 * SOLID_VERTEX_FLOATS * 4,
+    usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST
+  });
+  const pickIdxBuf = device.createBuffer({
+    label: 'ulg-craft-pick-ib',
+    size: 36 * 3 * 4,
+    usage: GPU_BUFFER_USAGE.INDEX | GPU_BUFFER_USAGE.COPY_DST
+  });
 
   let timeOfDay = 0.34; // Bright late-morning angle casting crisp shadows across furnace & arch
 
@@ -130,7 +174,19 @@ export function createVoxelRenderer(device, format, world, physics) {
     return built;
   }
 
-  function render({ colorView, width, height, eyePos, forward, timeS, heatmapMode = 0, targetHit = null }) {
+  function render({
+    colorView,
+    width,
+    height,
+    eyePos,
+    forward,
+    timeS,
+    heatmapMode = 0,
+    targetHit = null,
+    equippedPickKey = 'Cu',
+    swingPhase = 0,
+    extraPointLights = []
+  }) {
     flushDirtyChunks(12);
 
     const opaqueMeshes = [];
@@ -140,6 +196,35 @@ export function createVoxelRenderer(device, format, world, physics) {
       if (entry.trans) translucentMeshes.push(entry.trans);
     }
 
+    // Build 3D camera-space held pickaxe viewmodel on the right side of the frame
+    const fl = Math.hypot(forward[0], forward[1], forward[2]) || 1;
+    const f = [forward[0] / fl, forward[1] / fl, forward[2] / fl];
+    let rx = -f[2], ry = 0, rz = f[0];
+    const rl = Math.hypot(rx, ry, rz) || 1;
+    rx /= rl; rz /= rl;
+    const right = [rx, ry, rz];
+    const up = [
+      right[1] * f[2] - right[2] * f[1],
+      right[2] * f[0] - right[0] * f[2],
+      right[0] * f[1] - right[1] * f[0]
+    ];
+    const pVerts = [];
+    const pIdx = [];
+    const swing = Math.sin(swingPhase * Math.PI) * 0.14;
+    const woodIdx = world.ids.wood - 1;
+    const headIdx = world.bank.getMaterialInfo(equippedPickKey).index;
+    const ox = 0.36 - swing * 0.55;
+    const oy = -0.26 - swing * 0.35 + Math.sin(timeS * 2.1) * 0.006;
+    const oz = 0.58 - swing * 0.25;
+    pushCamBox(pVerts, pIdx, eyePos, right, up, f, ox, oy, oz, 0.036, 0.29, 0.036, woodIdx);
+    pushCamBox(pVerts, pIdx, eyePos, right, up, f, ox - 0.03, oy + 0.125, oz + 0.025, 0.21, 0.042, 0.042, headIdx);
+    pushCamBox(pVerts, pIdx, eyePos, right, up, f, ox - 0.11, oy + 0.095, oz + 0.04, 0.045, 0.072, 0.04, headIdx);
+    const pv = new Float32Array(pVerts);
+    const pi = new Uint32Array(pIdx);
+    device.queue.writeBuffer(pickVertBuf, 0, pv);
+    device.queue.writeBuffer(pickIdxBuf, 0, pi);
+    opaqueMeshes.push({ vertexBuf: pickVertBuf, indexBuf: pickIdxBuf, indexCount: pi.length, indexFormat: 'uint32' });
+
     let lineBuffer = null;
     if (targetHit) {
       const box = makeBoxLines(targetHit.x, targetHit.y, targetHit.z, [1.0, 0.92, 0.35, 0.95]);
@@ -148,7 +233,7 @@ export function createVoxelRenderer(device, format, world, physics) {
     }
 
     const aspect = width / Math.max(1, height);
-    const target = [eyePos[0] + forward[0] * 10, eyePos[1] + forward[1] * 10, eyePos[2] + forward[2] * 10];
+    const target = [eyePos[0] + f[0] * 10, eyePos[1] + f[1] * 10, eyePos[2] + f[2] * 10];
     const view = mat4LookAt(eyePos, target, [0, 1, 0]);
     const proj = mat4PerspectiveWebGpu((65 * Math.PI) / 180, aspect, 0.15, 240.0);
     const viewProj = mat4Mul(proj, view);
@@ -156,9 +241,13 @@ export function createVoxelRenderer(device, format, world, physics) {
 
     const atm = computeAtmosphere(timeOfDay);
     const shadowCenter = [
-      eyePos[0] + forward[0] * 14,
+      eyePos[0] + f[0] * 14,
       eyePos[1] - 2.0,
-      eyePos[2] + forward[2] * 14
+      eyePos[2] + f[2] * 14
+    ];
+    const pointLights = [
+      ...world.getPointLights(eyePos),
+      ...(Array.isArray(extraPointLights) ? extraPointLights : [])
     ];
 
     pbr.renderFrame({
@@ -180,6 +269,7 @@ export function createVoxelRenderer(device, format, world, physics) {
       volIntensity: 1.35,
       opaqueMeshes,
       translucentMeshes,
+      pointLights,
       lineBuffer,
       drawMpm: true,
       drawVolumetric: true
@@ -190,6 +280,8 @@ export function createVoxelRenderer(device, format, world, physics) {
     for (const entry of chunkBuffers.values()) destroyChunkEntry(entry);
     chunkBuffers.clear();
     try { lineBuf.destroy(); } catch {}
+    try { pickVertBuf.destroy(); } catch {}
+    try { pickIdxBuf.destroy(); } catch {}
     pbr.dispose();
   }
 

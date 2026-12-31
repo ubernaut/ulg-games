@@ -28,6 +28,8 @@ export const WORLD_SIZE_Y = CHUNK_Y;                  // 48
 export const WORLD_SIZE_Z = WORLD_CHUNKS_Z * CHUNK_Z; // 96
 
 export const VOXEL_FLAG_VITRIFIED = 0x01;
+export const VOXEL_FLAG_FOLIAGE = 0x02;
+export const VOXEL_FLAG_TORCH = 0x04;
 
 export const HOTBAR_MATERIAL_KEYS = Object.freeze([
   'KAlSi3O8',    // 1: Granite
@@ -142,6 +144,7 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
   const fluidFrontier = new Set();
   const heatFrontier = new Set();
   const flowCooldown = new Map();
+  const torches = []; // { x, y, z }
   let flowStepParity = 0;
 
   const maxSpanByVoxelId = new Float32Array(bank.count + 1);
@@ -173,6 +176,24 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
   function isGlassVoxel(x, y, z) {
     if (!inBounds(x, y, z)) return false;
     return (flags[idxOf(x, y, z)] & VOXEL_FLAG_VITRIFIED) !== 0;
+  }
+
+  function isFoliageVoxel(x, y, z) {
+    if (!inBounds(x, y, z)) return false;
+    return (flags[idxOf(x, y, z)] & VOXEL_FLAG_FOLIAGE) !== 0;
+  }
+
+  function isTorchVoxel(x, y, z) {
+    if (!inBounds(x, y, z)) return false;
+    return (flags[idxOf(x, y, z)] & VOXEL_FLAG_TORCH) !== 0;
+  }
+
+  function placeTorch(x, y, z) {
+    if (!inBounds(x, y, z)) return false;
+    setVoxel(x, y, z, ids.coal, 1480.0, { flagMask: VOXEL_FLAG_TORCH });
+    torches.push({ x, y, z });
+    if (torches.length > 16) torches.shift();
+    return true;
   }
 
   function setVitrified(x, y, z, flag) {
@@ -262,14 +283,14 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
     }
   }
 
-  function setVoxel(x, y, z, matId, tempK = 293.15, { vitrified = false, trackFrontier = true } = {}) {
+  function setVoxel(x, y, z, matId, tempK = 293.15, { vitrified = false, flagMask = 0, trackFrontier = true } = {}) {
     if (!inBounds(x, y, z)) return;
     const idx = idxOf(x, y, z);
     matIds[idx] = matId;
     tempsK[idx] = tempK;
     damage[idx] = 0;
     stress[idx] = 0;
-    flags[idx] = vitrified ? VOXEL_FLAG_VITRIFIED : 0;
+    flags[idx] = (vitrified ? VOXEL_FLAG_VITRIFIED : 0) | flagMask;
     markChunkDirtyAt(x, z);
     if (trackFrontier) scheduleNeighbors(x, y, z);
   }
@@ -286,12 +307,15 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
     }
   }
 
+  let magmaVentLightPos = [60.5, 24.5, 44.5];
+
   function generate() {
     tempsK.fill(293.15);
     matIds.fill(0);
     stress.fill(0);
     damage.fill(0);
     flags.fill(0);
+    torches.length = 0;
     fluidFrontier.clear();
     heatFrontier.clear();
 
@@ -349,10 +373,11 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
               t = 252.0; // Frozen glacier cap
             } else if (biome.id === 'volcanic') {
               m = ids.basalt;
-            } else if (surfaceY <= SEA_LEVEL_Y + 1 || biome.id === 'basin') {
+            } else if (surfaceY <= SEA_LEVEL_Y) {
               const shoreSalt = noise2(x * 0.35, z * 0.35, seed + 613);
-              m = shoreSalt > 0.88 ? ids.nacl : (shoreSalt < 0.08 ? ids.na : ids.sand);
+              m = shoreSalt > 0.90 ? ids.nacl : ids.sand;
             } else {
+              // Lush green grass-topped loam/clay across foothills & timber highlands
               m = ids.clay;
             }
           }
@@ -386,24 +411,27 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
       }
     }
 
-    // Volcanic Magma Vent on NE ridge visible from spawn across the lake
+    // Volcanic Magma Vent moved inside opening camera view (NE ridge at 60, 44)
+    let ventTopY = 23;
     for (let dz = -3; dz <= 3; dz += 1) {
       for (let dx = -3; dx <= 3; dx += 1) {
         const d2 = dx * dx + dz * dz;
         if (d2 <= 9) {
-          const vx = 65 + dx, vz = 41 + dz;
-          const vy = heights[vz * WORLD_SIZE_X + vx];
+          const vx = 60 + dx, vz = 44 + dz;
+          const vy = Math.max(SEA_LEVEL_Y + 1, heights[vz * WORLD_SIZE_X + vx]);
+          if (dx === 0 && dz === 0) ventTopY = vy;
           if (d2 <= 4) {
-            setVoxel(vx, vy, vz, ids.basalt, 1740.0, { trackFrontier: false });
-            setVoxel(vx, vy - 1, vz, ids.basalt, 1780.0, { trackFrontier: false });
+            setVoxel(vx, vy, vz, ids.basalt, 1760.0, { trackFrontier: false });
+            setVoxel(vx, vy - 1, vz, ids.basalt, 1800.0, { trackFrontier: false });
             heatFrontier.add(idxOf(vx, vy, vz));
             fluidFrontier.add(idxOf(vx, vy, vz));
           } else {
-            setVoxel(vx, vy, vz, ids.al2o3, 520.0, { trackFrontier: false });
+            setVoxel(vx, vy, vz, ids.basalt, 480.0, { trackFrontier: false });
           }
         }
       }
     }
+    magmaVentLightPos = [60.5, ventTopY + 1.2, 44.5];
 
     // Showcase Cantilever Arch jutting over western lake edge (40..47, 26, 42..43)
     const archBase = Math.min(SEA_LEVEL_Y, heights[42 * WORLD_SIZE_X + 40]);
@@ -417,49 +445,57 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
       setVoxel(40 + i, 27, 42, i < 4 ? ids.cu : ids.iron, 293.15, { trackFrontier: false });
     }
 
-    // Starter Refractory Blast Furnace on a solid concrete pad in front of spawn (50..52, 21..24, 50..52)
-    for (let z = 49; z <= 53; z += 1) {
-      for (let x = 49; x <= 53; x += 1) {
+    // Restyled Starter Refractory Blast Furnace on dark basalt plinth (strictly under 50..52)
+    for (let z = 50; z <= 52; z += 1) {
+      for (let x = 50; x <= 52; x += 1) {
         for (let y = 16; y <= SEA_LEVEL_Y; y += 1) {
-          setVoxel(x, y, z, ids.concrete, 293.15, { trackFrontier: false });
+          setVoxel(x, y, z, ids.basalt, 293.15, { trackFrontier: false });
         }
-        // Clear headroom above pad
         for (let y = SEA_LEVEL_Y + 1; y <= SEA_LEVEL_Y + 6; y += 1) {
           setVoxel(x, y, z, 0, 293.15, { trackFrontier: false });
         }
       }
     }
     const fy = SEA_LEVEL_Y + 1;
+    // Keep green grass-topped loam pad leading cleanly around spawn to furnace
+    for (let z = 53; z <= 61; z += 1) {
+      for (let x = 44; x <= 55; x += 1) {
+        if (getMat(x, SEA_LEVEL_Y, z) !== ids.water) {
+          setVoxel(x, SEA_LEVEL_Y, z, ids.clay, 293.15, { trackFrontier: false });
+        }
+      }
+    }
     for (let dy = 0; dy <= 3; dy += 1) {
       for (let dz = 0; dz <= 2; dz += 1) {
         for (let dx = 0; dx <= 2; dx += 1) {
           const isEdge = dx === 0 || dx === 2 || dz === 0 || dz === 2;
           const x = 50 + dx, y = fy + dy, z = 50 + dz;
           if (dx === 1 && dz === 1 && dy === 0) {
-            setVoxel(x, y, z, ids.coal, 1360.0, { trackFrontier: false });
+            setVoxel(x, y, z, ids.coal, 1450.0, { trackFrontier: false });
             heatFrontier.add(idxOf(x, y, z));
           } else if (dx === 1 && dz === 1 && dy === 1) {
-            setVoxel(x, y, z, 0, 920.0, { trackFrontier: false });
+            setVoxel(x, y, z, 0, 960.0, { trackFrontier: false });
           } else if (dx === 1 && dz === 2 && (dy === 1 || dy === 0)) {
-            // Vitrified SiO2 translucent glass viewing window facing spawn
             setVoxel(x, y, z, ids.sand, 460.0, { vitrified: true, trackFrontier: false });
           } else if (isEdge && !(dx === 1 && dz === 1 && dy === 3)) {
-            setVoxel(x, y, z, (dx + dy + dz) % 2 === 0 ? ids.al2o3 : ids.mgo, 360.0, { trackFrontier: false });
+            // Terracotta brick chimney exterior, dark basalt base, alumina refractory rim
+            const brickMat = dy === 0 ? ids.basalt : (dy === 3 ? ids.al2o3 : ids.clay);
+            setVoxel(x, y, z, brickMat, 360.0, { trackFrontier: false });
           }
         }
       }
     }
-    // Keep one exposed ore + fuel cache beside the furnace
+    // Exposed ore + fuel cache beside the furnace
     setVoxel(53, fy, 51, ids.ironOre, 293.15, { trackFrontier: false });
     setVoxel(53, fy, 52, ids.al, 293.15, { trackFrontier: false });
     setVoxel(49, fy, 51, ids.fuel, 293.15, { trackFrontier: false });
 
-    // Plant procedural timber wood trees (`C10H14O5`) avoiding outpost/lake/caldera
+    // Plant procedural timber wood trees (`C10H14O5`) with emerald foliage canopies
     for (let z = 6; z < WORLD_SIZE_Z - 6; z += 7) {
       for (let x = 6; x < WORLD_SIZE_X - 6; x += 7) {
         const jx = x + Math.floor(hash2(x, z, seed + 7) * 4);
         const jz = z + Math.floor(hash2(x, z, seed + 13) * 4);
-        if (Math.hypot(jx - 48, jz - 52) < 9 || Math.hypot(jx - 43, jz - 42) < 7 || Math.hypot(jx - 65, jz - 41) < 10) continue;
+        if (Math.hypot(jx - 48, jz - 52) < 9 || Math.hypot(jx - 43, jz - 42) < 7 || Math.hypot(jx - 60, jz - 44) < 8) continue;
         const biome = getBiomeAt(jx, jz);
         if (biome.id === 'volcanic') continue;
         const gy = heights[jz * WORLD_SIZE_X + jx];
@@ -474,7 +510,7 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
             for (let dx = -rad; dx <= rad; dx += 1) {
               if (Math.abs(dx) === rad && Math.abs(dz) === rad && rad === 2) continue;
               if (getMat(jx + dx, gy + cy, jz + dz) === 0) {
-                setVoxel(jx + dx, gy + cy, jz + dz, ids.wood, 293.15, { trackFrontier: false });
+                setVoxel(jx + dx, gy + cy, jz + dz, ids.wood, 293.15, { flagMask: VOXEL_FLAG_FOLIAGE, trackFrontier: false });
               }
             }
           }
@@ -746,6 +782,24 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
     return null;
   }
 
+  function getPointLights(nearPos = null) {
+    const out = [
+      { pos: [51.5, SEA_LEVEL_Y + 1.8, 51.5], radius: 2.2, tempK: 1450, intensity: 1.0, flicker: 0.09 },
+      { pos: magmaVentLightPos, radius: 3.4, tempK: 1760, intensity: 1.25, flicker: 0.07 }
+    ];
+    const sorted = torches.slice();
+    if (nearPos && sorted.length > 5) {
+      sorted.sort((a, b) =>
+        Math.hypot(a.x - nearPos[0], a.y - nearPos[1], a.z - nearPos[2]) -
+        Math.hypot(b.x - nearPos[0], b.y - nearPos[1], b.z - nearPos[2])
+      );
+    }
+    for (const tc of sorted.slice(0, 5)) {
+      out.push({ pos: [tc.x + 0.5, tc.y + 0.7, tc.z + 0.5], radius: 1.9, tempK: 1480, intensity: 0.9, flicker: 0.10 });
+    }
+    return out;
+  }
+
   generate();
 
   return {
@@ -767,6 +821,10 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
     setDamage,
     getStress,
     isGlassVoxel,
+    isFoliageVoxel,
+    isTorchVoxel,
+    placeTorch,
+    getPointLights,
     setVitrified,
     setVoxel,
     isSolid,

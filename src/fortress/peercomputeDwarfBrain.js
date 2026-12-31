@@ -24,7 +24,7 @@ import {
   RESIDENT_PROFILE_SCHEMA,
   normalizeResidentProfile
 } from '@peercompute/agents/ResidentProfile.js';
-import { GGUF_MODEL_CATALOG } from '@peercompute/artifacts/ggufModelCatalog.js';
+import { GGUF_MODEL_CATALOG, ggufModelFileUrl } from '@peercompute/artifacts/ggufModelCatalog.js';
 import { MODEL_CATALOG } from '@peercompute/inference/modelCatalog.js';
 
 export const FORTRESS_WORLD_ID = 'ulg-fortress-m4';
@@ -51,13 +51,22 @@ export const LOCAL_MODEL_OPTIONS = Object.freeze([
     id: 'local-gguf-qwen2.5-0.5b',
     label: 'Qwen2.5-0.5B Q4_K_M (Local GGUF · 380 MB · Fast Default)',
     backend: 'peercompute-wllama-gguf',
-    url: './local-models/Qwen2.5-0.5B.Q4_K_M.gguf'
+    url: './local-models/Qwen2.5-0.5B.Q4_K_M.gguf',
+    remoteCache: false
+  },
+  {
+    id: 'qwen3-0.6b-abliterated-q4-k-m-gguf',
+    label: 'Qwen3-0.6B Q4_K_M (PeerCompute HF Stream · 378 MB)',
+    backend: 'peercompute-wllama-gguf',
+    url: ggufModelFileUrl('qwen3-0.6b-abliterated-q4-k-m-gguf', 'qwen3-0.6b-abliterated.q4_k_m.gguf'),
+    remoteCache: true
   },
   {
     id: 'local-gguf-gemma-4-12b',
     label: 'Gemma-4-12B-it Q4_K_M (Local GGUF · 6.9 GB · High Quality)',
     backend: 'peercompute-wllama-gguf',
-    url: './local-models/gemma-4-12B-it-uncensored-Q4_K_M.gguf'
+    url: './local-models/gemma-4-12B-it-uncensored-Q4_K_M.gguf',
+    remoteCache: false
   },
   ...Object.keys(MODEL_CATALOG)
     .filter((id) => ['smollm2-360m-instruct-q4', 'qwen3-0.6b-q4', 'qwen2.5-coder-0.5b-q4'].includes(id))
@@ -441,13 +450,41 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
       wllama = null;
     }
 
-    const opt = LOCAL_MODEL_OPTIONS.find((o) => o.id === modelId) || LOCAL_MODEL_OPTIONS[0];
+    let opt = LOCAL_MODEL_OPTIONS.find((o) => o.id === modelId) || LOCAL_MODEL_OPTIONS[0];
     if (opt.backend !== 'peercompute-wllama-gguf') {
       emitStatus('error', `Model ${opt.id} requires online HF download (${opt.repo}). Switch back to local Qwen2.5-0.5B GGUF for offline play.`, 0);
       return false;
     }
 
     try {
+      let modelUrl = new URL(opt.url, window.location.href).href;
+      let useCache = Boolean(opt.remoteCache);
+      // Probe local endpoint; if unavailable (e.g. GitHub Pages), seamlessly stream Qwen3-0.6B from HF via PeerCompute catalog
+      if (!opt.remoteCache) {
+        try {
+          const probe = await fetch(modelUrl, { method: 'HEAD' });
+          if (!probe.ok) {
+            const hfFallback = LOCAL_MODEL_OPTIONS.find((o) => o.id === 'qwen3-0.6b-abliterated-q4-k-m-gguf');
+            if (hfFallback) {
+              opt = hfFallback;
+              activeModelId = hfFallback.id;
+              modelUrl = hfFallback.url;
+              useCache = true;
+              emitStatus('loading', `Local GGUF absent — switching to PeerCompute HF stream (${hfFallback.id})...`, 0.08);
+            }
+          }
+        } catch {
+          const hfFallback = LOCAL_MODEL_OPTIONS.find((o) => o.id === 'qwen3-0.6b-abliterated-q4-k-m-gguf');
+          if (hfFallback) {
+            opt = hfFallback;
+            activeModelId = hfFallback.id;
+            modelUrl = hfFallback.url;
+            useCache = true;
+            emitStatus('loading', `Local GGUF unreachable — streaming PeerCompute HF model (${hfFallback.id})...`, 0.08);
+          }
+        }
+      }
+
       const wasmUrl = new URL('./wllama-assets/esm/wasm/wllama.wasm', window.location.href).href;
       wllama = new Wllama({
         default: wasmUrl,
@@ -456,7 +493,6 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
       }, { suppressNativeLog: true });
       if (typeof wllama.setCompat === 'function') wllama.setCompat(null);
 
-      const modelUrl = new URL(opt.url, window.location.href).href;
       const progressCallback = ({ loaded, total }) => {
         if (total > 0) {
           const frac = Math.max(0.05, Math.min(0.96, loaded / total));
@@ -471,7 +507,7 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
           n_batch: 64,
           n_threads: 1,
           n_gpu_layers: wantGpuLayers,
-          useCache: false,
+          useCache,
           progressCallback
         });
       } catch (gpuErr) {
@@ -482,7 +518,7 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
             n_batch: 64,
             n_threads: 1,
             n_gpu_layers: 0,
-            useCache: false,
+            useCache,
             progressCallback
           });
         } else {
@@ -491,7 +527,8 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
       }
 
       if (disposed) return false;
-      emitStatus('ready', `PeerCompute Local LLM LIVE: ${opt.id}`, 1.0);
+      const modeTag = useCache ? 'HF GGUF Stream' : 'Local LLM LIVE';
+      emitStatus('ready', `PeerCompute ${modeTag}: ${opt.id}`, 1.0);
       void drainQueue();
       return true;
     } catch (err) {

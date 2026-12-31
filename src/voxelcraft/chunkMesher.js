@@ -123,9 +123,23 @@ export function buildChunkGeometry(world, cx, cz, { maxY = WORLD_SIZE_Y } = {}) 
 
           const baseV = targetV.length / SOLID_VERTEX_FLOATS;
           const yDrop = (mId === waterId && !isGlass && f === 2) ? -0.14 : 0.0;
+          let surfaceTag = 0;
+          if (!trans) {
+            if (world.getDamage?.(x, y, z) > 0) surfaceTag = 5;
+            else if (world.isFoliageVoxel?.(x, y, z)) surfaceTag = 2;
+            else if (mId === world.ids.clay && tempK < 360) {
+              const above = y + 1 >= yLimit ? 0 : world.getMat(x, y + 1, z);
+              if (above === 0 || (above === world.ids.water && world.getTemp(x, y + 1, z) >= 273.15)) {
+                surfaceTag = 1;
+              }
+            } else if (mId === world.ids.sand && !isGlass) {
+              surfaceTag = 3;
+            }
+          }
           for (let c = 0; c < 4; c += 1) {
             const v = face.verts[c];
             const ao = trans ? 1.0 : computeVertexAo(world, x, y, z, face.n[0], face.n[1], face.n[2], v[0], v[1], v[2]);
+            const aoPacked = trans ? 1.0 : (surfaceTag * 2.0 + ao);
             targetV.push(
               x + v[0],
               y + v[1] + (v[1] === 1 ? yDrop : 0),
@@ -136,7 +150,7 @@ export function buildChunkGeometry(world, cx, cz, { maxY = WORLD_SIZE_Y } = {}) 
               face.uvs[c][0],
               face.uvs[c][1],
               matRowIdx,
-              ao,
+              aoPacked,
               tempK,
               stressR
             );

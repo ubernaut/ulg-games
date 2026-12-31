@@ -50,7 +50,8 @@ async function main() {
     smeltRecipe: null,
     craftPickaxe: null,
     getInventory: null,
-    getBiome: null
+    getBiome: null,
+    placeTorch: null
   };
   window.__ULG_CRAFT__ = state;
 
@@ -251,9 +252,22 @@ async function main() {
     state.getInventory = () => physics.inventory.getSummary();
     state.getBiome = () => world.getBiomeAt(Math.floor(controller.state.pos[0]), Math.floor(controller.state.pos[2]));
 
+    let swingTimer = 0;
+    const placeTorchAhead = () => {
+      const hit = world.raycast(controller.getEyePos(), controller.getForward(), 10.0);
+      const tx = hit ? hit.placeX : Math.floor(controller.state.pos[0] + controller.getForward()[0] * 2);
+      const ty = hit ? hit.placeY : Math.floor(controller.state.pos[1] + 1);
+      const tz = hit ? hit.placeZ : Math.floor(controller.state.pos[2] + controller.getForward()[2] * 2);
+      const ok = world.placeTorch(tx, ty, tz);
+      swingTimer = 0.25;
+      return ok;
+    };
+    state.placeTorch = placeTorchAhead;
+
     document.getElementById('btn-collapse-demo')?.addEventListener('click', triggerCollapseDemo);
     document.getElementById('btn-na-demo')?.addEventListener('click', triggerSodiumWaterDemo);
     document.getElementById('btn-thermite-demo')?.addEventListener('click', triggerThermiteDemo);
+    document.getElementById('btn-torch')?.addEventListener('click', placeTorchAhead);
 
     const cycleHeatmap = () => {
       state.heatmapMode = (state.heatmapMode + 1) % 3;
@@ -276,6 +290,7 @@ async function main() {
     btnSun.addEventListener('click', cycleSun);
 
     const actPrimary = () => {
+      swingTimer = 0.28;
       const hit = world.raycast(controller.getEyePos(), controller.getForward(), 10.0);
       if (!hit) return;
       if (state.toolMode === 'mine') {
@@ -289,6 +304,7 @@ async function main() {
     };
 
     const actPlace = () => {
+      swingTimer = 0.22;
       const hit = world.raycast(controller.getEyePos(), controller.getForward(), 10.0);
       if (!hit) return;
       const key = HOTBAR_MATERIAL_KEYS[state.selectedSlot];
@@ -313,6 +329,7 @@ async function main() {
       if (e.code === 'KeyH') cycleHeatmap();
       if (e.code === 'KeyV') cycleVisor();
       if (e.code === 'KeyN') cycleSun();
+      if (e.code === 'KeyQ') placeTorchAhead();
       if (e.code === 'KeyC') toggleForge();
       if (e.code === 'KeyT') { state.toolMode = 'torch'; btnTool.textContent = 'Tool: Torch'; }
       if (e.code === 'KeyB') triggerBlastDemo();
@@ -355,6 +372,7 @@ async function main() {
       physics.step(dt);
 
       const hit = world.raycast(eye, fwd, 10.0);
+      if (swingTimer > 0) swingTimer = Math.max(0, swingTimer - dt);
       const tex = ctx.getCurrentTexture();
       renderer.render({
         colorView: tex.createView(),
@@ -364,7 +382,9 @@ async function main() {
         forward: fwd,
         timeS: now,
         heatmapMode: state.heatmapMode,
-        targetHit: hit
+        targetHit: hit,
+        equippedPickKey: physics.inventory.pickaxe.matKey,
+        swingPhase: swingTimer > 0 ? (1 - swingTimer / 0.28) : 0
       });
 
       state.frames += 1;

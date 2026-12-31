@@ -216,3 +216,29 @@ html, body {
   gap: 3px;
 }
 .chron-line { color: #cbd5e1; }
+
+.dwarf-labels {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+  overflow: hidden;
+}
+.dwarf-tag {
+  position: fixed;
+  transform: translate(-50%, -100%);
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(9, 14, 24, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #f8fafc;
+  font: 600 9.5px/1.2 ui-sans-serif, system-ui, sans-serif;
+  white-space: nowrap;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dwarf-tag.speaking {
+  border-color: rgba(251, 191, 36, 0.85);
+  color: #fef3c7;
+}

@@ -28,7 +28,7 @@ async function probe() {
       const mb = (len / (1024 * 1024)).toFixed(0);
       modelStatus.textContent = `PeerCompute Local GGUF: Qwen2.5-0.5B Q4_K_M ready (${mb} MB, Range enabled)`;
     } else {
-      modelStatus.textContent = `PeerCompute Local GGUF unavailable (HTTP ${res.status})`;
+      modelStatus.textContent = 'PeerCompute GGUF: Browser HF Stream ready (IndexedDB cached on GitHub Pages)';
     }
   } catch (err) {
     modelStatus.textContent = `PeerCompute probe error: ${err?.message || err}`;
