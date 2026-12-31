@@ -5,35 +5,90 @@ import { Sys_Error } from './sys.js';
 import { getQuakeMaterialBank, resolveQuakeTextureMaterialKey } from '../ulgQuakeMaterials.js';
 import { getActiveQuakeDestruction } from '../ulgQuakeDestruction.js';
 
-const _bumpCache = new WeakMap();
+const _pbrMapCache = new WeakMap();
 
-function synthesizeBumpFromQuakeTexture( diffuseMap ) {
+function synthesizePbrMapsFromQuakeTexture( diffuseMap, { isStone = false, isMetal = false } = {} ) {
 
 	if ( ! diffuseMap || ! diffuseMap.image || ! diffuseMap.image.data ) return null;
-	if ( _bumpCache.has( diffuseMap ) ) return _bumpCache.get( diffuseMap );
+	if ( _pbrMapCache.has( diffuseMap ) ) return _pbrMapCache.get( diffuseMap );
 	const { width, height, data } = diffuseMap.image;
 	if ( ! width || ! height || data.length < width * height * 4 ) return null;
-	const bump = new Uint8Array( width * height * 4 );
+
+	const lum = new Float32Array( width * height );
 	for ( let i = 0; i < width * height; i ++ ) {
 
 		const o = i * 4;
-		const lum = Math.min( 255, Math.round( data[ o ] * 0.299 + data[ o + 1 ] * 0.587 + data[ o + 2 ] * 0.114 ) );
-		bump[ o ] = lum;
-		bump[ o + 1 ] = lum;
-		bump[ o + 2 ] = lum;
-		bump[ o + 3 ] = 255;
+		lum[ i ] = ( data[ o ] * 0.299 + data[ o + 1 ] * 0.587 + data[ o + 2 ] * 0.114 ) / 255;
 
 	}
 
-	const tex = new THREE.DataTexture( bump, width, height, THREE.RGBAFormat );
-	tex.wrapS = diffuseMap.wrapS;
-	tex.wrapT = diffuseMap.wrapT;
-	tex.magFilter = THREE.LinearFilter;
-	tex.minFilter = THREE.LinearMipmapLinearFilter;
-	tex.generateMipmaps = true;
-	tex.needsUpdate = true;
-	_bumpCache.set( diffuseMap, tex );
-	return tex;
+	const normData = new Uint8Array( width * height * 4 );
+	const roughData = new Uint8Array( width * height * 4 );
+	const strength = isStone ? 2.4 : ( isMetal ? 1.85 : 1.0 );
+	const rMin = isMetal ? 0.28 : ( isStone ? 0.58 : 0.42 );
+	const rMax = isMetal ? 0.78 : 0.97;
+
+	const sample = ( x, y ) => lum[ ( ( y + height ) % height ) * width + ( ( x + width ) % width ) ];
+	for ( let y = 0; y < height; y ++ ) {
+
+		for ( let x = 0; x < width; x ++ ) {
+
+			const tl = sample( x - 1, y - 1 );
+			const tc = sample( x, y - 1 );
+			const tr = sample( x + 1, y - 1 );
+			const ml = sample( x - 1, y );
+			const mr = sample( x + 1, y );
+			const bl = sample( x - 1, y + 1 );
+			const bc = sample( x, y + 1 );
+			const br = sample( x + 1, y + 1 );
+
+			const gx = ( tr + 2 * mr + br ) - ( tl + 2 * ml + bl );
+			const gy = ( bl + 2 * bc + br ) - ( tl + 2 * tc + tr );
+			let nx = - gx * strength;
+			let ny = gy * strength;
+			let nz = 1.0;
+			const invLen = 1.0 / Math.hypot( nx, ny, nz );
+			nx *= invLen; ny *= invLen; nz *= invLen;
+
+			const o = ( y * width + x ) * 4;
+			normData[ o ] = Math.round( ( nx * 0.5 + 0.5 ) * 255 );
+			normData[ o + 1 ] = Math.round( ( ny * 0.5 + 0.5 ) * 255 );
+			normData[ o + 2 ] = Math.round( ( nz * 0.5 + 0.5 ) * 255 );
+			normData[ o + 3 ] = 255;
+
+			// Dark crevices/grout/rust become rougher; raised rivets/stone highlights catch specular
+			const hVal = lum[ y * width + x ];
+			const rVal = Math.round( Math.max( 0, Math.min( 1, rMax - hVal * ( rMax - rMin ) ) ) * 255 );
+			roughData[ o ] = rVal;
+			roughData[ o + 1 ] = rVal;
+			roughData[ o + 2 ] = rVal;
+			roughData[ o + 3 ] = 255;
+
+		}
+
+	}
+
+	const normalMap = new THREE.DataTexture( normData, width, height, THREE.RGBAFormat );
+	normalMap.colorSpace = THREE.NoColorSpace;
+	normalMap.wrapS = diffuseMap.wrapS;
+	normalMap.wrapT = diffuseMap.wrapT;
+	normalMap.magFilter = THREE.LinearFilter;
+	normalMap.minFilter = THREE.LinearMipmapLinearFilter;
+	normalMap.generateMipmaps = true;
+	normalMap.needsUpdate = true;
+
+	const roughnessMap = new THREE.DataTexture( roughData, width, height, THREE.RGBAFormat );
+	roughnessMap.colorSpace = THREE.NoColorSpace;
+	roughnessMap.wrapS = diffuseMap.wrapS;
+	roughnessMap.wrapT = diffuseMap.wrapT;
+	roughnessMap.magFilter = THREE.LinearFilter;
+	roughnessMap.minFilter = THREE.LinearMipmapLinearFilter;
+	roughnessMap.generateMipmaps = true;
+	roughnessMap.needsUpdate = true;
+
+	const pack = { normalMap, roughnessMap };
+	_pbrMapCache.set( diffuseMap, pack );
+	return pack;
 
 }
 
@@ -45,20 +100,21 @@ function createQuakeLightmapMaterial( diffuseMap, lightmapTex, texName = '' ) {
 	const matKey = resolveQuakeTextureMaterialKey( texName );
 	const info = bank.getMaterialInfo( matKey );
 
-	const bumpTex = synthesizeBumpFromQuakeTexture( diffuseMap );
 	const isStone = matKey === 'KAlSi3O8' || matKey === 'Al2FeSi4O13' || matKey === 'Ca3SiO5' || matKey === 'FeMgSiO4' || matKey === 'CaCO3';
 	const isMetal = info.metallic > 0.5;
-	const bumpScale = isStone ? 2.6 : ( isMetal ? 1.6 : 0.45 );
+	const pbrMaps = synthesizePbrMapsFromQuakeTexture( diffuseMap, { isStone, isMetal } );
+	const nScale = isStone ? 0.85 : ( isMetal ? 0.6 : 0.25 );
 
-	// Upgrade Quake BSP surfaces to ULG2 Gate 1-2 parameterized MeshPhysicalMaterial + micro-bump relief
+	// Upgrade Quake BSP surfaces to ULG2 Gate 1-2 parameterized MeshPhysicalMaterial + Sobel normal/roughness maps
 	const matOptions = {
 		map: diffuseMap,
-		bumpMap: bumpTex,
-		bumpScale,
+		normalMap: pbrMaps ? pbrMaps.normalMap : null,
+		normalScale: new THREE.Vector2( nScale, nScale ),
+		roughnessMap: pbrMaps ? pbrMaps.roughnessMap : null,
 		lightMap: lightmapTex,
 		lightMapIntensity: 2.15,
 		metalness: Math.min( 0.85, info.metallic * 0.85 ),
-		roughness: Math.max( 0.18, Math.min( 0.96, info.roughness ) ),
+		roughness: pbrMaps ? 1.0 : Math.max( 0.18, Math.min( 0.96, info.roughness ) ),
 		ior: Math.max( 1.0, Math.min( 2.333, info.ior ) ),
 		reflectivity: Math.max( 0.05, Math.min( 0.8, ( info.f0Rgb[ 0 ] + info.f0Rgb[ 1 ] + info.f0Rgb[ 2 ] ) / 3 * 1.8 ) )
 	};
@@ -1554,7 +1610,7 @@ export function R_DrawBrushModel( e ) {
 				if ( material == null ) {
 
 					material = ( diffuse != null && lmTex != null )
-						? createQuakeLightmapMaterial( diffuse, lmTex )
+						? createQuakeLightmapMaterial( diffuse, lmTex, ( t && t.name ) || ( group.baseTex && group.baseTex.name ) || '' )
 						: new THREE.MeshBasicMaterial( { map: diffuse } );
 					_brushMaterialCache.set( matKey, material );
 
@@ -1611,7 +1667,7 @@ export function R_DrawBrushModel( e ) {
 			if ( ! material ) {
 
 				material = ( diffuse && anim.lmTex )
-					? createQuakeLightmapMaterial( diffuse, anim.lmTex )
+					? createQuakeLightmapMaterial( diffuse, anim.lmTex, ( t && t.name ) || ( anim.baseTex && anim.baseTex.name ) || '' )
 					: new THREE.MeshBasicMaterial( { map: diffuse } );
 				_brushMaterialCache.set( matKey, material );
 

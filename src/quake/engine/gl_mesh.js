@@ -610,14 +610,16 @@ function R_GetAliasMaterial( paliashdr, entity, hasLighting, playerSkinTexture )
 		const isViewWeapon = modelName.includes( 'v_' );
 		const matKey = resolveQuakeEntityMaterialKey( modelName );
 		const info = getQuakeMaterialBank().getMaterialInfo( matKey );
+		const gunMaps = isViewWeapon ? getGunmetalPbrMaps() : null;
 		material = new THREE.MeshStandardMaterial( {
 			map: texture,
-			color: isViewWeapon ? new THREE.Color( 0xd0d6df ) : new THREE.Color( 0xffffff ),
-			bumpMap: isViewWeapon ? getGunmetalBumpMap() : null,
-			bumpScale: isViewWeapon ? 0.85 : 0.0,
+			color: isViewWeapon ? new THREE.Color( 0x9aa4b2 ) : new THREE.Color( 0xffffff ),
+			normalMap: gunMaps ? gunMaps.normalMap : null,
+			normalScale: isViewWeapon ? new THREE.Vector2( 0.22, 0.22 ) : new THREE.Vector2( 0, 0 ),
+			roughnessMap: gunMaps ? gunMaps.roughnessMap : null,
 			vertexColors: hasLighting,
-			metalness: isViewWeapon ? 0.76 : info.metallic,
-			roughness: isViewWeapon ? 0.36 : Math.max( 0.14, Math.min( 0.92, info.roughness ) )
+			metalness: isViewWeapon ? 0.68 : info.metallic,
+			roughness: isViewWeapon ? 0.85 : Math.max( 0.14, Math.min( 0.92, info.roughness ) )
 		} );
 		material.userData.ulgMatKey = matKey;
 
@@ -640,32 +642,62 @@ function R_GetAliasMaterial( paliashdr, entity, hasLighting, playerSkinTexture )
 
 }
 
-let _sharedGunmetalBump = null;
-function getGunmetalBumpMap() {
+let _sharedGunmetalPbr = null;
+function getGunmetalPbrMaps() {
 
-	if ( _sharedGunmetalBump ) return _sharedGunmetalBump;
+	if ( _sharedGunmetalPbr ) return _sharedGunmetalPbr;
 	const sz = 64;
-	const data = new Uint8Array( sz * sz * 4 );
+	const h = new Float32Array( sz * sz );
 	for ( let y = 0; y < sz; y ++ ) {
 
 		for ( let x = 0; x < sz; x ++ ) {
 
-			const streak = Math.sin( y * 1.9 + x * 0.15 ) * 22 + Math.sin( x * 0.7 ) * 8;
-			const noise = ( ( ( x * 374761393 + y * 668265263 ) ^ 0x5bf03635 ) >>> 0 ) % 48;
-			const v = Math.max( 0, Math.min( 255, Math.round( 128 + streak + noise - 24 ) ) );
-			const o = ( y * sz + x ) * 4;
-			data[ o ] = v; data[ o + 1 ] = v; data[ o + 2 ] = v; data[ o + 3 ] = 255;
+			const streak = Math.sin( y * 1.9 + x * 0.15 ) * 0.04 + Math.sin( x * 0.65 ) * 0.02;
+			const noise = ( ( ( ( x * 374761393 + y * 668265263 ) ^ 0x5bf03635 ) >>> 0 ) % 100 ) / 600;
+			h[ y * sz + x ] = Math.max( 0, Math.min( 1, 0.5 + streak + noise - 0.08 ) );
 
 		}
 
 	}
 
-	const tex = new THREE.DataTexture( data, sz, sz, THREE.RGBAFormat );
-	tex.wrapS = THREE.RepeatWrapping;
-	tex.wrapT = THREE.RepeatWrapping;
-	tex.needsUpdate = true;
-	_sharedGunmetalBump = tex;
-	return tex;
+	const normData = new Uint8Array( sz * sz * 4 );
+	const roughData = new Uint8Array( sz * sz * 4 );
+	const smp = ( x, y ) => h[ ( ( y + sz ) % sz ) * sz + ( ( x + sz ) % sz ) ];
+	for ( let y = 0; y < sz; y ++ ) {
+
+		for ( let x = 0; x < sz; x ++ ) {
+
+			const gx = ( smp( x + 1, y - 1 ) + 2 * smp( x + 1, y ) + smp( x + 1, y + 1 ) ) - ( smp( x - 1, y - 1 ) + 2 * smp( x - 1, y ) + smp( x - 1, y + 1 ) );
+			const gy = ( smp( x - 1, y + 1 ) + 2 * smp( x, y + 1 ) + smp( x + 1, y + 1 ) ) - ( smp( x - 1, y - 1 ) + 2 * smp( x, y - 1 ) + smp( x + 1, y - 1 ) );
+			let nx = - gx * 1.6, ny = gy * 1.6, nz = 1.0;
+			const inv = 1 / Math.hypot( nx, ny, nz );
+			const o = ( y * sz + x ) * 4;
+			normData[ o ] = Math.round( ( nx * inv * 0.5 + 0.5 ) * 255 );
+			normData[ o + 1 ] = Math.round( ( ny * inv * 0.5 + 0.5 ) * 255 );
+			normData[ o + 2 ] = Math.round( ( nz * inv * 0.5 + 0.5 ) * 255 );
+			normData[ o + 3 ] = 255;
+			// Brushed oiled gunmetal roughness in [0.38..0.62] (multiplied by scalar 0.85 -> ~0.32..0.53)
+			const rVal = Math.round( ( 0.62 - h[ y * sz + x ] * 0.24 ) * 255 );
+			roughData[ o ] = rVal; roughData[ o + 1 ] = rVal; roughData[ o + 2 ] = rVal; roughData[ o + 3 ] = 255;
+
+		}
+
+	}
+
+	const normalMap = new THREE.DataTexture( normData, sz, sz, THREE.RGBAFormat );
+	normalMap.colorSpace = THREE.NoColorSpace;
+	normalMap.wrapS = THREE.RepeatWrapping;
+	normalMap.wrapT = THREE.RepeatWrapping;
+	normalMap.needsUpdate = true;
+
+	const roughnessMap = new THREE.DataTexture( roughData, sz, sz, THREE.RGBAFormat );
+	roughnessMap.colorSpace = THREE.NoColorSpace;
+	roughnessMap.wrapS = THREE.RepeatWrapping;
+	roughnessMap.wrapT = THREE.RepeatWrapping;
+	roughnessMap.needsUpdate = true;
+
+	_sharedGunmetalPbr = { normalMap, roughnessMap };
+	return _sharedGunmetalPbr;
 
 }
 
