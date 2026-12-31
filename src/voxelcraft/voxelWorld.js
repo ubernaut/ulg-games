@@ -232,6 +232,18 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
     const m = getMat(x, y, z);
     if (m === 0) return false;
     if (isLiquidVoxel(x, y, z)) return false;
+    if (isTorchVoxel(x, y, z)) return false;
+    return true;
+  }
+
+  function hasSkyAccess(x, startY, z) {
+    if (!inBounds(x, Math.max(0, startY), z)) return true;
+    for (let y = Math.max(0, startY); y < WORLD_SIZE_Y; y += 1) {
+      const m = getMat(x, y, z);
+      if (m !== 0 && !isFoliageVoxel(x, y, z) && !isTorchVoxel(x, y, z) && !isLiquidVoxel(x, y, z) && !isGlassVoxel(x, y, z)) {
+        return false;
+      }
+    }
     return true;
   }
 
@@ -474,7 +486,7 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
             setVoxel(x, y, z, ids.coal, 1450.0, { trackFrontier: false });
             heatFrontier.add(idxOf(x, y, z));
           } else if (dx === 1 && dz === 1 && dy === 1) {
-            setVoxel(x, y, z, 0, 960.0, { trackFrontier: false });
+            setVoxel(x, y, z, 0, 1260.0, { trackFrontier: false });
           } else if (dx === 1 && dz === 2 && (dy === 1 || dy === 0)) {
             setVoxel(x, y, z, ids.sand, 460.0, { vitrified: true, trackFrontier: false });
           } else if (isEdge && !(dx === 1 && dz === 1 && dy === 3)) {
@@ -784,21 +796,33 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
   }
 
   function raycast(origin, dir, maxDist = 10.0) {
+    // Exact 3D Amanatides-Woo DDA voxel traversal for crisp face normals & placement
     const dl = Math.hypot(dir[0], dir[1], dir[2]) || 1;
     const dx = dir[0] / dl, dy = dir[1] / dl, dz = dir[2] / dl;
-    let prev = null;
-    for (let t = 0.05; t <= maxDist; t += 0.08) {
-      const x = Math.floor(origin[0] + dx * t);
-      const y = Math.floor(origin[1] + dy * t);
-      const z = Math.floor(origin[2] + dz * t);
+    let x = Math.floor(origin[0]);
+    let y = Math.floor(origin[1]);
+    let z = Math.floor(origin[2]);
+    const stepX = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
+    const stepY = dy > 0 ? 1 : (dy < 0 ? -1 : 0);
+    const stepZ = dz > 0 ? 1 : (dz < 0 ? -1 : 0);
+    const tDeltaX = stepX !== 0 ? Math.abs(1 / dx) : Infinity;
+    const tDeltaY = stepY !== 0 ? Math.abs(1 / dy) : Infinity;
+    const tDeltaZ = stepZ !== 0 ? Math.abs(1 / dz) : Infinity;
+    let tMaxX = stepX > 0 ? (x + 1 - origin[0]) * tDeltaX : (stepX < 0 ? (origin[0] - x) * tDeltaX : Infinity);
+    let tMaxY = stepY > 0 ? (y + 1 - origin[1]) * tDeltaY : (stepY < 0 ? (origin[1] - y) * tDeltaY : Infinity);
+    let tMaxZ = stepZ > 0 ? (z + 1 - origin[2]) * tDeltaZ : (stepZ < 0 ? (origin[2] - z) * tDeltaZ : Infinity);
+    let prevX = x, prevY = y, prevZ = z;
+    let t = 0;
+
+    for (let iter = 0; iter < 128 && t <= maxDist; iter += 1) {
       if (inBounds(x, y, z)) {
         const m = getMat(x, y, z);
         if (m !== 0 && !isLiquidVoxel(x, y, z)) {
           return {
             x, y, z,
-            placeX: prev ? prev[0] : x,
-            placeY: prev ? prev[1] : y + 1,
-            placeZ: prev ? prev[2] : z,
+            placeX: prevX,
+            placeY: prevY,
+            placeZ: prevZ,
             matId: m,
             matInfo: bank.rows[m - 1],
             tempK: getTemp(x, y, z),
@@ -809,7 +833,14 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
           };
         }
       }
-      prev = [x, y, z];
+      prevX = x; prevY = y; prevZ = z;
+      if (tMaxX <= tMaxY && tMaxX <= tMaxZ) {
+        t = tMaxX; tMaxX += tDeltaX; x += stepX;
+      } else if (tMaxY <= tMaxZ) {
+        t = tMaxY; tMaxY += tDeltaY; y += stepY;
+      } else {
+        t = tMaxZ; tMaxZ += tDeltaZ; z += stepZ;
+      }
     }
     return null;
   }
@@ -860,6 +891,7 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
     setVitrified,
     setVoxel,
     isSolid,
+    hasSkyAccess,
     isLiquidVoxel,
     getBiomeAt,
     stepCellularFluidsAndHeat,

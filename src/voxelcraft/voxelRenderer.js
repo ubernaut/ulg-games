@@ -13,6 +13,7 @@ import {
   mat4PerspectiveWebGpu
 } from '../shared/ulgPbrGpuRenderer.js';
 import { buildChunkGeometry } from './chunkMesher.js';
+import { computeStereoEyePoses, DEFAULT_IPD_M } from '../shared/ulgWebXr.js';
 
 const UNIT_BOX_FACES = [
   { n: [1, 0, 0],  v: [[1, 0, 0], [1, 0, 1], [1, 1, 1], [1, 1, 0]] },
@@ -81,9 +82,10 @@ function computeAtmosphere(timeOfDay) {
   const rawY = Math.sin(angle);
   const sunX = Math.cos(angle) * 0.85;
   const sunZ = 0.42;
-  const sunY = Math.max(0.08, rawY);
+  const sunY = rawY;
   const sl = Math.hypot(sunX, sunY, sunZ) || 1;
   const sunDir = [sunX / sl, sunY / sl, sunZ / sl];
+  const enableShadows = rawY > 0.02;
 
   const dayF = Math.max(0, Math.min(1, (rawY + 0.12) / 0.55));
   const duskF = Math.max(0, 1 - Math.abs(rawY - 0.08) / 0.28);
@@ -102,7 +104,7 @@ function computeAtmosphere(timeOfDay) {
   const dayG = [0.16, 0.14, 0.12];
   const groundCol = lerp3(nightG, dayG, dayF);
 
-  return { sunDir, skyZenith, skyHorizon, groundCol, label: rawY < 0.02 ? 'Night' : (duskF > 0.45 ? 'Sunset' : 'Day') };
+  return { sunDir, skyZenith, skyHorizon, groundCol, enableShadows, label: rawY < 0.02 ? 'Night' : (duskF > 0.45 ? 'Sunset' : 'Day') };
 }
 
 export function createVoxelRenderer(device, format, world, physics) {
@@ -185,7 +187,9 @@ export function createVoxelRenderer(device, format, world, physics) {
     targetHit = null,
     equippedPickKey = 'Cu',
     swingPhase = 0,
-    extraPointLights = []
+    extraPointLights = [],
+    stereoActive = false,
+    ipdM = DEFAULT_IPD_M
   }) {
     flushDirtyChunks(12);
 
@@ -196,7 +200,7 @@ export function createVoxelRenderer(device, format, world, physics) {
       if (entry.trans) translucentMeshes.push(entry.trans);
     }
 
-    // Build 3D camera-space held pickaxe viewmodel on the right side of the frame
+    // Build 3D camera-space held pickaxe viewmodel (pulled closer/smaller to avoid clipping walls in VR)
     const fl = Math.hypot(forward[0], forward[1], forward[2]) || 1;
     const f = [forward[0] / fl, forward[1] / fl, forward[2] / fl];
     let rx = -f[2], ry = 0, rz = f[0];
@@ -210,15 +214,15 @@ export function createVoxelRenderer(device, format, world, physics) {
     ];
     const pVerts = [];
     const pIdx = [];
-    const swing = Math.sin(swingPhase * Math.PI) * 0.14;
+    const swing = Math.sin(swingPhase * Math.PI) * 0.12;
     const woodIdx = world.ids.wood - 1;
     const headIdx = world.bank.getMaterialInfo(equippedPickKey).index;
-    const ox = 0.36 - swing * 0.55;
-    const oy = -0.26 - swing * 0.35 + Math.sin(timeS * 2.1) * 0.006;
-    const oz = 0.58 - swing * 0.25;
-    pushCamBox(pVerts, pIdx, eyePos, right, up, f, ox, oy, oz, 0.036, 0.29, 0.036, woodIdx);
-    pushCamBox(pVerts, pIdx, eyePos, right, up, f, ox - 0.03, oy + 0.125, oz + 0.025, 0.21, 0.042, 0.042, headIdx);
-    pushCamBox(pVerts, pIdx, eyePos, right, up, f, ox - 0.11, oy + 0.095, oz + 0.04, 0.045, 0.072, 0.04, headIdx);
+    const ox = 0.28 - swing * 0.44;
+    const oy = -0.21 - swing * 0.28 + Math.sin(timeS * 2.1) * 0.005;
+    const oz = 0.46 - swing * 0.18;
+    pushCamBox(pVerts, pIdx, eyePos, right, up, f, ox, oy, oz, 0.029, 0.23, 0.029, woodIdx);
+    pushCamBox(pVerts, pIdx, eyePos, right, up, f, ox - 0.024, oy + 0.10, oz + 0.02, 0.17, 0.034, 0.034, headIdx);
+    pushCamBox(pVerts, pIdx, eyePos, right, up, f, ox - 0.088, oy + 0.076, oz + 0.032, 0.036, 0.058, 0.032, headIdx);
     const pv = new Float32Array(pVerts);
     const pi = new Uint32Array(pIdx);
     device.queue.writeBuffer(pickVertBuf, 0, pv);
@@ -234,13 +238,6 @@ export function createVoxelRenderer(device, format, world, physics) {
       lineBuffer = { buffer: lineBuf, vertexCount: 24 };
     }
 
-    const aspect = width / Math.max(1, height);
-    const target = [eyePos[0] + f[0] * 10, eyePos[1] + f[1] * 10, eyePos[2] + f[2] * 10];
-    const view = mat4LookAt(eyePos, target, [0, 1, 0]);
-    const proj = mat4PerspectiveWebGpu((65 * Math.PI) / 180, aspect, 0.15, 240.0);
-    const viewProj = mat4Mul(proj, view);
-    const invViewProj = mat4Invert(viewProj);
-
     const atm = computeAtmosphere(timeOfDay);
     const shadowCenter = [
       eyePos[0] + f[0] * 14,
@@ -251,31 +248,74 @@ export function createVoxelRenderer(device, format, world, physics) {
       ...world.getPointLights(eyePos),
       ...(Array.isArray(extraPointLights) ? extraPointLights : [])
     ];
+    const fovRad = (65 * Math.PI) / 180;
 
-    pbr.renderFrame({
-      colorView,
-      width,
-      height,
-      viewProj,
-      invViewProj,
-      cameraPos: eyePos,
-      timeS,
-      heatmapMode,
-      sunDir: atm.sunDir,
-      skyZenith: atm.skyZenith,
-      skyHorizon: atm.skyHorizon,
-      groundCol: atm.groundCol,
-      shadowCenter,
-      shadowExtent: 46.0,
-      fogDensity: 0.0072,
-      volIntensity: 1.35,
-      opaqueMeshes,
-      translucentMeshes,
-      pointLights,
-      lineBuffer,
-      drawMpm: true,
-      drawVolumetric: true
-    });
+    if (stereoActive && width >= 2) {
+      const poses = computeStereoEyePoses(eyePos, f, [0, 1, 0], ipdM);
+      const halfAspect = Math.max(0.25, Math.floor(width * 0.5) / Math.max(1, height));
+      const projS = mat4PerspectiveWebGpu(fovRad, halfAspect, 0.12, 240.0);
+      const lTgt = [poses.leftEye[0] + poses.forward[0] * 10, poses.leftEye[1] + poses.forward[1] * 10, poses.leftEye[2] + poses.forward[2] * 10];
+      const rTgt = [poses.rightEye[0] + poses.forward[0] * 10, poses.rightEye[1] + poses.forward[1] * 10, poses.rightEye[2] + poses.forward[2] * 10];
+      const lVP = mat4Mul(projS, mat4LookAt(poses.leftEye, lTgt, poses.up));
+      const rVP = mat4Mul(projS, mat4LookAt(poses.rightEye, rTgt, poses.up));
+      pbr.renderStereoFrame({
+        colorView,
+        width,
+        height,
+        left: { viewProj: lVP, invViewProj: mat4Invert(lVP), cameraPos: poses.leftEye },
+        right: { viewProj: rVP, invViewProj: mat4Invert(rVP), cameraPos: poses.rightEye },
+        timeS,
+        heatmapMode,
+        sunDir: atm.sunDir,
+        skyZenith: atm.skyZenith,
+        skyHorizon: atm.skyHorizon,
+        groundCol: atm.groundCol,
+        enableShadows: atm.enableShadows,
+        shadowCenter,
+        shadowExtent: 46.0,
+        fogDensity: 0.0072,
+        volIntensity: 1.35,
+        opaqueMeshes,
+        translucentMeshes,
+        pointLights,
+        lineBuffer,
+        drawMpm: true,
+        drawVolumetric: true
+      });
+    } else {
+      const aspect = width / Math.max(1, height);
+      const target = [eyePos[0] + f[0] * 10, eyePos[1] + f[1] * 10, eyePos[2] + f[2] * 10];
+      const view = mat4LookAt(eyePos, target, [0, 1, 0]);
+      const proj = mat4PerspectiveWebGpu(fovRad, aspect, 0.15, 240.0);
+      const viewProj = mat4Mul(proj, view);
+      const invViewProj = mat4Invert(viewProj);
+
+      pbr.renderFrame({
+        colorView,
+        width,
+        height,
+        viewProj,
+        invViewProj,
+        cameraPos: eyePos,
+        timeS,
+        heatmapMode,
+        sunDir: atm.sunDir,
+        skyZenith: atm.skyZenith,
+        skyHorizon: atm.skyHorizon,
+        groundCol: atm.groundCol,
+        enableShadows: atm.enableShadows,
+        shadowCenter,
+        shadowExtent: 46.0,
+        fogDensity: 0.0072,
+        volIntensity: 1.35,
+        opaqueMeshes,
+        translucentMeshes,
+        pointLights,
+        lineBuffer,
+        drawMpm: true,
+        drawVolumetric: true
+      });
+    }
   }
 
   function dispose() {

@@ -20,7 +20,7 @@ oracles:
         event_names: [ulg-unit]
         event_statuses: [PASS]
         event_source_policy: exact_clean_current
-        severity: critical
+        severity: high
         label: Pass unit tests across all four games and shared ULG2 engine
       - <<: *check_base
         id: build
@@ -30,7 +30,7 @@ oracles:
       - <<: *check_base
         id: e2e
         event_names: [ulg-e2e]
-        severity: critical
+        severity: high
         label: Pass headless Vulkan WebGPU E2E tests for Hub and all four games
       - <<: *check_base
         id: videocap

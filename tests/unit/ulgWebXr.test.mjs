@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   DEFAULT_IPD_M,
   computeStereoEyePoses,
@@ -100,11 +101,68 @@ test('WebXR manager falls back cleanly to stereo-preview, enforces snap-turn hys
   }
 });
 
-test('FrameUniforms layout constants match WGSL struct & eye_rect offset (P0 #1)', () => {
-  assert.equal(FRAME_UNIFORM_FLOATS, 152);
-  assert.equal(FRAME_UNIFORM_BYTES, 608);
-  assert.equal(FRAME_UNIFORM_EYE_RECT_OFFSET, 148);
+test('FrameUniforms layout constants match live WGSL struct & eye_rect offset (P0 #1)', () => {
+  const src = readFileSync(new URL('../../src/shared/ulgPbrGpuRenderer.js', import.meta.url), 'utf8');
+  const m = src.match(/struct FrameUniforms\s*\{([\s\S]*?)\};/);
+  assert.ok(m, 'FrameUniforms WGSL struct must exist');
+  let floats = 0;
+  let eyeRectOffset = -1;
+  for (const raw of m[1].split('\n')) {
+    const line = raw.split('//')[0].trim();
+    if (!line) continue;
+    const field = line.match(/^(\w+)\s*:\s*([^;]+?),?\s*$/);
+    if (!field) continue;
+    const [, name, ty] = field;
+    if (name === 'eye_rect') eyeRectOffset = floats;
+    if (ty.startsWith('mat4x4<f32>')) floats += 16;
+    else if (ty.startsWith('vec4<f32>')) floats += 4;
+    else {
+      const arr = ty.match(/array<vec4<f32>,\s*(\d+)>/);
+      if (arr) floats += Number(arr[1]) * 4;
+    }
+  }
+  assert.equal(FRAME_UNIFORM_FLOATS, floats, `FRAME_UNIFORM_FLOATS=${FRAME_UNIFORM_FLOATS} vs WGSL=${floats}`);
+  assert.equal(FRAME_UNIFORM_BYTES, floats * 4);
+  assert.equal(FRAME_UNIFORM_EYE_RECT_OFFSET, eyeRectOffset, `eye_rect offset mismatch: ${eyeRectOffset}`);
   assert.ok(EYE_UNIFORM_STRIDE >= FRAME_UNIFORM_BYTES && EYE_UNIFORM_STRIDE % 256 === 0);
+});
+
+test('WebXR exit() followed immediately by enterImmersiveVr() starts a fresh session (Loop 3 P1 #2)', async () => {
+  const resolvers = [];
+  let reqCount = 0;
+  let endCount = 0;
+  const prevNav = globalThis.navigator;
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      ...prevNav,
+      xr: {
+        isSessionSupported: async () => true,
+        requestSession: () => {
+          reqCount += 1;
+          const idx = reqCount;
+          return new Promise((res) => resolvers.push({ idx, res }));
+        }
+      }
+    }
+  });
+  try {
+    const xr = createUlgWebXrManager({ mode: 'three-webgl' });
+    const p1 = xr.enterImmersiveVr();
+    const ex = xr.exit();
+    const p2 = xr.enterImmersiveVr();
+    assert.equal(reqCount, 2, 're-entry after exit() must not coalesce onto cancelled promise');
+    const makeSess = () => ({ inputSources: [], addEventListener: () => {}, requestReferenceSpace: async () => ({}), end: async () => { endCount += 1; } });
+    resolvers[0].res(makeSess());
+    resolvers[1].res(makeSess());
+    await Promise.all([p1, ex, p2]);
+    assert.equal(endCount, 1, 'cancelled session #1 must be ended');
+    assert.equal(xr.getMode(), 'immersive-vr', 'fresh session #2 must become active');
+    await xr.exit();
+    assert.equal(endCount, 2);
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+  }
 });
 
 test('computeStereoEyePoses stays orthogonal & preserves IPD at zenith/nadir (P1 #11)', () => {

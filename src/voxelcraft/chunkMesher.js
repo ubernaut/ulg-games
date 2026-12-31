@@ -122,16 +122,18 @@ export function buildChunkGeometry(world, cx, cz, { maxY = WORLD_SIZE_Y } = {}) 
           if (trans && nb !== 0 && !nbTrans) continue;
 
           const baseV = targetV.length / SOLID_VERTEX_FLOATS;
-          const yDrop = (mId === waterId && !isGlass && f === 2) ? -0.14 : 0.0;
+          const aboveIsWater = y + 1 < yLimit && world.getMat(x, y + 1, z) === waterId;
+          const yDrop = (mId === waterId && !isGlass && !aboveIsWater) ? -0.14 : 0.0;
           let surfaceTag = 0;
           if (!trans) {
             const dmg = world.getDamage?.(x, y, z) || 0;
             if (dmg >= 130) surfaceTag = 6;
             else if (dmg > 0) surfaceTag = 5;
             else if (world.isFoliageVoxel?.(x, y, z)) surfaceTag = 2;
-            else if (mId === world.ids.clay && tempK < 360) {
+            else if (mId === world.ids.clay && tempK < 360 && y >= 16) {
               const above = y + 1 >= yLimit ? 0 : world.getMat(x, y + 1, z);
-              if (above === 0 || (above === world.ids.water && world.getTemp(x, y + 1, z) >= 273.15)) {
+              const skyOpen = world.hasSkyAccess ? world.hasSkyAccess(x, y + 1, z) : true;
+              if (skyOpen && (above === 0 || (above === world.ids.water && world.getTemp(x, y + 1, z) >= 273.15))) {
                 surfaceTag = 1;
               }
             } else if (mId === world.ids.sand && !isGlass) {

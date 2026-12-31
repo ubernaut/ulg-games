@@ -594,11 +594,11 @@ export function createUlgGamePhysicsWorld(device, {
 
       ringCursor = (ringCursor + take) % mpmCapacity;
       totalSpawned += take;
+      liveParticleCount = Math.min(mpmCapacity, liveParticleCount + take);
       written += take;
     }
 
-    const activeEst = Math.min(mpmCapacity, totalSpawned);
-    device.queue.writeBuffer(world.mpmHeaderBuf, 0, new Uint32Array([activeEst >>> 0, mpmCapacity >>> 0, totalSpawned >>> 0, 0]));
+    device.queue.writeBuffer(world.mpmHeaderBuf, 0, new Uint32Array([liveParticleCount >>> 0, mpmCapacity >>> 0, totalSpawned >>> 0, 0]));
     return n;
   }
 
@@ -675,6 +675,8 @@ export function createUlgGamePhysicsWorld(device, {
   }
 
   let resetEpoch = 0;
+  let probeEpoch = 0;
+  let liveParticleCount = 0;
   let lastError = null;
   const emptyMpmTel = { activeCount: 0, moltenCount: 0, fracturedCount: 0, totalMassKg: 0, moltenMassKg: 0, maxTempK: ambientTempK, maxDamage: 0, kineticEnergyJ: 0 };
   const emptyFvmTel = { totalMassKg: 0, totalEnergyJ: 0, meanPressurePa: 101325, maxPressurePa: 101325, meanTempK: ambientTempK, maxTempK: ambientTempK, meanPhaseFrac: 1, totalSpecies2Kg: 0, liquidCellCount: 0, maxWaveSpeedMs: 343 };
@@ -682,11 +684,13 @@ export function createUlgGamePhysicsWorld(device, {
   function clearParticles({ preserveTelemetry = false } = {}) {
     if (disposed) return;
     ringCursor = 0;
+    liveParticleCount = 0;
+    pendingBlasts.length = 0;
+    curBlast = null;
+    probeEpoch += 1;
     if (!preserveTelemetry) {
       resetEpoch += 1;
       totalSpawned = 0;
-      pendingBlasts.length = 0;
-      curBlast = null;
       totalBlastsInjected = 0;
       forceNextFvmRead = false;
       peakFvmTempK = ambientTempK;
@@ -795,7 +799,7 @@ export function createUlgGamePhysicsWorld(device, {
         cPass.setBindGroup(0, bg);
         cPass.dispatchWorkgroups(cellWg);
       }
-      if (totalSpawned > 0) {
+      if (liveParticleCount > 0) {
         cPass.setPipeline(collideBlastPipe);
         cPass.setBindGroup(0, bg);
         cPass.dispatchWorkgroups(Math.max(1, Math.ceil(mpmCapacity / 64)));
@@ -810,6 +814,7 @@ export function createUlgGamePhysicsWorld(device, {
 
       if (doProbes) {
         const myEpoch = resetEpoch;
+        const myProbeEpoch = probeEpoch;
         encoder.copyBufferToBuffer(probeOutBuf, 0, probeReadBuf, 0, MAX_FLUID_PROBES * 32);
         probeReadPending = true;
         return async () => {
@@ -817,7 +822,7 @@ export function createUlgGamePhysicsWorld(device, {
             await probeReadBuf.mapAsync(GPUMapMode.READ);
             const raw = probeReadBuf.getMappedRange().slice(0);
             probeReadBuf.unmap();
-            if (myEpoch !== resetEpoch) return lastFluidProbes;
+            if (myEpoch !== resetEpoch || myProbeEpoch !== probeEpoch) return lastFluidProbes;
             const f = new Float32Array(raw);
             for (let i = 0; i < MAX_FLUID_PROBES; i += 1) {
               const o = i * 8;
@@ -846,7 +851,7 @@ export function createUlgGamePhysicsWorld(device, {
   lawGraph.registerOperator({
     ...mpmOp,
     after: ['game-solid-world-coupling'],
-    isActive: () => totalSpawned > 0,
+    isActive: () => liveParticleCount > 0,
     encodeStep(encoder, w, dtS, opts) {
       const fn = mpmOp.encodeStep(encoder, w, dtS, opts);
       if (fn) {
@@ -896,7 +901,7 @@ export function createUlgGamePhysicsWorld(device, {
     lawGraph.registerOperator({
       ...chemOp,
       after: ['game-solid-world-coupling'],
-      isActive: () => totalSpawned > 0,
+      isActive: () => liveParticleCount > 0,
       encodeStep(encoder, w, dtS, opts) {
         const fn = chemOp.encodeStep(encoder, w, dtS, opts);
         if (fn) {
@@ -953,7 +958,7 @@ export function createUlgGamePhysicsWorld(device, {
       stepCount,
       simTimeS: world.simTimeS,
       totalSpawned,
-      activeEstimate: Math.min(mpmCapacity, totalSpawned),
+      activeEstimate: liveParticleCount,
       totalBlastsInjected,
       solidWallCoupled: hasSolidUpload,
       lastError,

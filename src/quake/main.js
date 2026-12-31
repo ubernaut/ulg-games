@@ -38,7 +38,8 @@ import { createQuakeDecalManager } from './ulgQuakeDecals.js';
 import { createQuakeVfxManager } from './ulgQuakeVfx.js';
 import { createFallbackSlipgateArena } from './ulgQuakeFallbackArena.js';
 import { createUlgWebXrManager } from '../shared/ulgWebXr.js';
-import { isXRActive, setSbsStereoActive } from './engine/webxr.js';
+import { XR_Init, isXRActive, setSbsStereoActive, setSbsIpdM } from './engine/webxr.js';
+import { Key_Event, K_SPACE } from './engine/keys.js';
 import { YAW } from './engine/quakedef.js';
 
 const parms = {
@@ -133,6 +134,9 @@ async function main() {
     if (hudEl) hudEl.style.visibility = 'visible';
     if (scanBarEl) scanBarEl.style.visibility = 'visible';
   };
+  const loadingFallbackTimer = setTimeout(() => {
+    if (loadingOverlay && loadingOverlay.parentNode) revealHud();
+  }, 8000);
 
   try {
     const destruction = createQuakeDestructionManager({
@@ -322,18 +326,31 @@ async function main() {
         mode: 'three-webgl',
         renderer: targetRenderer,
         onSessionChange: () => {
-          setSbsStereoActive(mgr.isStereoActive() && !isXRActive());
+          const hmdActive = mgr.getMode() === 'immersive-vr' || isXRActive();
+          setSbsStereoActive(mgr.getMode() === 'stereo-preview' && !hmdActive);
+          if (overlay?.overlayCanvas) {
+            overlay.overlayCanvas.style.display = hmdActive ? 'none' : 'block';
+          }
         }
       });
+      setSbsIpdM(mgr.ipdM);
       await mgr.probeSupport();
-      setSbsStereoActive(mgr.isStereoActive() && !isXRActive());
+      const hmdActiveInit = mgr.getMode() === 'immersive-vr' || isXRActive();
+      setSbsStereoActive(mgr.getMode() === 'stereo-preview' && !hmdActiveInit);
+      if (overlay?.overlayCanvas) {
+        overlay.overlayCanvas.style.display = hmdActiveInit ? 'none' : 'block';
+      }
       if (xrSlot) mgr.mountVrButton(xrSlot);
       state.webxr = {
         getMode: () => mgr.getMode(),
         isStereoActive: () => mgr.isStereoActive(),
         setStereoPreview: (v) => {
           const m = mgr.setStereoPreview(v);
-          setSbsStereoActive(mgr.isStereoActive() && !isXRActive());
+          const hmdActive = m === 'immersive-vr' || isXRActive();
+          setSbsStereoActive(m === 'stereo-preview' && !hmdActive);
+          if (overlay?.overlayCanvas) {
+            overlay.overlayCanvas.style.display = hmdActive ? 'none' : 'block';
+          }
           return m;
         },
         toggleVr: () => mgr.toggleVr(),
@@ -432,10 +449,11 @@ async function main() {
       state.giveArsenal = () => arena.setWeapon?.(2);
       state.resetTerrain = () => {
         destruction.restoreTerrain();
+        arena.resetArena?.();
         decalsManager?.clear();
         vfxManager?.clear();
         overlay?.physics?.clearParticles?.();
-        propsManager.clearProps();
+        propsManager.clearProps({ resetStats: true });
         propsManager.spawnShowcasePropsAround(arena.originQ, arena.getForward());
       };
       state.ready = true;
@@ -473,16 +491,20 @@ async function main() {
     await Host_Init(parms);
     installPbrLighting(scene, renderer);
     attachFlashlight(scene);
+    XR_Init(scene);
     activeWebGlCanvas = renderer?.domElement || null;
 
     propsManager = createQuakePropsManager({ scene, destructionManager: destruction });
     const decalsManager = createQuakeDecalManager(scene);
     const vfxManager = createQuakeVfxManager(scene);
     const xrManager = await wireXrManager(renderer);
-    const detonatedExploboxes = new Set();
+    let detonatedExploboxes = new WeakSet();
+    let prevSvName = '';
+    let prevSvTime = -1;
     let lastXrFire = false;
     let lastXrAlt = false;
     let lastXrVisor = false;
+    let lastXrJump = false;
 
     setQuakeVfxCallbacks({
       onRocketTrail(posQ, kind) {
@@ -522,9 +544,9 @@ async function main() {
         propsManager?.damagePropsAt(posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind);
         if (weaponKind === 'explosion' && Array.isArray(sv?.edicts)) {
           for (let i = 2; i < sv.edicts.length; i += 1) {
-            if (detonatedExploboxes.has(i)) continue;
             const e = sv.edicts[i];
-            if (!e?.v?.origin || e.free) continue;
+            if (!e || !e?.v?.origin || e.free) continue;
+            if (detonatedExploboxes.has(e)) continue;
             if (typeof e.v.health === 'number' && e.v.health <= 0) continue;
             const clsName = String(PR_GetString?.(e.v.classname) || '');
             if (!clsName.includes('explobox')) continue;
@@ -532,7 +554,7 @@ async function main() {
             const dy = e.v.origin[1] - posQ[1];
             const dz = e.v.origin[2] - posQ[2];
             if (Math.hypot(dx, dy, dz) <= 96) {
-              detonatedExploboxes.add(i);
+              detonatedExploboxes.add(e);
               const bPos = [e.v.origin[0], e.v.origin[1], e.v.origin[2] + 16];
               destruction.recordPropExplosion();
               overlay?.physics?.injectBlastAndThermal({
@@ -639,12 +661,12 @@ async function main() {
     const spawnProps = () => propsManager.spawnShowcasePropsAround(r_origin, vpn);
     const giveArsenal = () => Cbuf_AddText('impulse 9\n');
     const resetTerrain = () => {
-      detonatedExploboxes.clear();
+      detonatedExploboxes = new WeakSet();
       destruction.restoreTerrain();
       decalsManager.clear();
       vfxManager.clear();
       overlay?.physics?.clearParticles?.();
-      propsManager.clearProps();
+      propsManager.clearProps({ resetStats: true });
       spawnProps();
     };
 
@@ -657,8 +679,8 @@ async function main() {
     const switchMap = (m) => {
       state.mapName = m;
       centeredForMap = false;
-      detonatedExploboxes.clear();
-      propsManager.clearProps();
+      detonatedExploboxes = new WeakSet();
+      propsManager.clearProps({ resetStats: true });
       decalsManager.clear();
       vfxManager.clear();
       if (mapSelect && [...mapSelect.options].some((o) => o.value === m)) mapSelect.value = m;
@@ -748,9 +770,29 @@ async function main() {
 
       const inLevel = Boolean(cl && cl.worldmodel && sv && sv.active);
       if (inLevel) {
+        const curSvName = String(sv.name || '');
+        const curSvTime = Number(sv.time) || 0;
+        if (curSvName !== prevSvName || curSvTime < prevSvTime) {
+          detonatedExploboxes = new WeakSet();
+          prevSvName = curSvName;
+        }
+        prevSvTime = curSvTime;
+
         const xrIn = xrManager.pollInput(dt);
         if (xrIn.snapTurnRad !== 0 && cl?.viewangles) {
           cl.viewangles[YAW] += (xrIn.snapTurnRad * 180) / Math.PI;
+        }
+        if (xrIn.jump !== lastXrJump) {
+          Key_Event(K_SPACE, xrIn.jump);
+          lastXrJump = xrIn.jump;
+        }
+        if (xrManager.isStereoActive() && !isXRActive() && (xrIn.moveX !== 0 || xrIn.moveY !== 0) && sv?.edicts?.[1]?.v?.origin) {
+          const fl = Math.hypot(vpn[0], vpn[1]) || 1;
+          const fx = vpn[0] / fl, fy = vpn[1] / fl;
+          const rx = fy, ry = -fx;
+          const spd = 220 * dt;
+          sv.edicts[1].v.origin[0] += (fx * xrIn.moveY + rx * xrIn.moveX) * spd;
+          sv.edicts[1].v.origin[1] += (fy * xrIn.moveY + ry * xrIn.moveX) * spd;
         }
         if (xrIn.fire && !lastXrFire) triggerTestBlast();
         if (xrIn.altFire && !lastXrAlt) triggerLightningArc();
@@ -758,11 +800,18 @@ async function main() {
         lastXrFire = xrIn.fire;
         lastXrAlt = xrIn.altFire;
         lastXrVisor = xrIn.buttonB;
+      } else {
+        if (lastXrJump) Key_Event(K_SPACE, false);
+        lastXrFire = false;
+        lastXrAlt = false;
+        lastXrVisor = false;
+        lastXrJump = false;
       }
 
       if (inLevel && !centeredForMap && state.frames >= 4 && destruction.getStats().registeredSurfaces > 0) {
         centeredForMap = true;
         overlay?.recenterPhysicsWindow(r_origin);
+        clearTimeout(loadingFallbackTimer);
         revealHud();
         state.ready = true;
       } else if (inLevel && centeredForMap && overlay) {
@@ -772,7 +821,8 @@ async function main() {
         }
       }
 
-      if (overlay && inLevel) {
+      const hmdActive = xrManager.getMode() === 'immersive-vr' || isXRActive();
+      if (overlay && inLevel && !hmdActive) {
         // Build entity probes (player + live sv.edicts monsters + props) for live FVM shockwave feedback
         const probesQ = [[r_origin[0], r_origin[1], r_origin[2]]];
         const probeEnts = [sv?.edicts?.[1] || null];
@@ -797,7 +847,8 @@ async function main() {
           fovYDeg: camera?.fov || 60,
           entityProbesQ: probesQ,
           clipBottomHud: true,
-          stereoActive: xrManager.isStereoActive()
+          stereoActive: xrManager.getMode() === 'stereo-preview',
+          ipdM: xrManager.ipdM
         });
         // Apply gentle clamped shockwave knockback to player & nearby monsters
         if (probes && newtime - lastKnockbackAt > 0.25) {
@@ -842,6 +893,8 @@ async function main() {
       }
     });
   } catch (err) {
+    clearTimeout(loadingFallbackTimer);
+    revealHud();
     console.error('ULG-Quake Fatal Error:', err);
     state.uncapturedErrors.push(String(err?.message || err));
     Sys_Error(err?.message || String(err));

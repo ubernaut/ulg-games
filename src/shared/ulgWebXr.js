@@ -139,7 +139,7 @@ export function createUlgWebXrManager({
       return setStereoPreview(true);
     }
     const myEpoch = ++sessionEpoch;
-    enteringPromise = (async () => {
+    const myPromise = (async () => {
       let nextSession = null;
       try {
         // Call requestSession directly inside the user gesture to preserve transient activation
@@ -198,14 +198,16 @@ export function createUlgWebXrManager({
         if (disposed || myEpoch !== sessionEpoch) return xrState;
         return setStereoPreview(true);
       } finally {
-        enteringPromise = null;
+        if (enteringPromise === myPromise) enteringPromise = null;
       }
     })();
-    return enteringPromise;
+    enteringPromise = myPromise;
+    return myPromise;
   }
 
   async function exit() {
     sessionEpoch += 1;
+    enteringPromise = null;
     const s = session;
     session = null;
     refSpace = null;

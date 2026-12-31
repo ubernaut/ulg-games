@@ -242,20 +242,30 @@ export function createQuakePropsManager({ scene, destructionManager }) {
     return rec;
   }
 
-  function clearProps() {
+  function disposeObject3D(obj) {
+    if (!obj) return;
+    const geos = new Set();
+    const mats = new Set();
+    obj.traverse?.((node) => {
+      if (node.geometry) geos.add(node.geometry);
+      if (Array.isArray(node.material)) node.material.forEach((m) => m && mats.add(m));
+      else if (node.material) mats.add(node.material);
+    });
+    for (const g of geos) g.dispose?.();
+    for (const m of mats) m.dispose?.();
+  }
+
+  function clearProps({ resetStats = false } = {}) {
     while (group.children.length > 0) {
       const ch = group.children[0];
       group.remove(ch);
-      ch.traverse?.((node) => {
-        node.geometry?.dispose?.();
-        if (Array.isArray(node.material)) {
-          node.material.forEach((m) => m?.dispose?.());
-        } else {
-          node.material?.dispose?.();
-        }
-      });
+      disposeObject3D(ch);
     }
     props.length = 0;
+    if (resetStats) {
+      detonatedProps = 0;
+      chainReactions = 0;
+    }
   }
 
   function spawnShowcasePropsAround(originQ, forwardQ = [1, 0, 0]) {
@@ -333,6 +343,7 @@ export function createQuakePropsManager({ scene, destructionManager }) {
     if (isChain) chainReactions += 1;
     destructionManager?.recordPropExplosion?.();
     group.remove(p.mesh);
+    disposeObject3D(p.mesh);
 
     if (p.kind === 'fuel_drum') {
       const hComb = destructionManager?.getCombustionEnthalpyJKg?.('C8H18') || 4.47e7;

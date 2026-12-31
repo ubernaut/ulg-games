@@ -29,7 +29,13 @@ test('ULG-Craft M3 multi-biome PBR world, collapse, metallurgy, Na+H2O, thermite
   await page.waitForTimeout(1800);
   await page.screenshot({ path: 'test-results/voxelcraft-02-physics-collapse.png' });
 
-  // Trigger Gate 2 Na + H2O blast, blast-furnace smelting, and 2 Al + Fe2O3 Thermite!
+  // Trigger Gate 2 Na + H2O blast, furnace temp gate, smelting & 2 Al + Fe2O3 Thermite!
+  const gateCheck = await page.evaluate(() => ({
+    sicCold: window.__ULG_CRAFT__.smeltRecipe('smelt_sic')
+  }));
+  expect(gateCheck.sicCold.ok).toBe(false);
+  expect(gateCheck.sicCold.reason).toBe('furnace_too_cold');
+
   await page.evaluate(() => {
     window.__ULG_CRAFT__.smeltRecipe('smelt_iron');
     window.__ULG_CRAFT__.craftPickaxe('Fe');
@@ -56,10 +62,26 @@ test('ULG-Craft M3 multi-biome PBR world, collapse, metallurgy, Na+H2O, thermite
   expect(Math.max(after.stats.telemetry.fvm.peakTempK || 0, after.stats.telemetry.fvm.maxTempK || 0)).toBeGreaterThan(400);
   await page.screenshot({ path: 'test-results/voxelcraft-03-thermal-reaction.png' });
 
-  // Switch to Thermal IR EM-spectrum visor
+  // Switch to Thermal IR EM-spectrum visor, then SBS Stereo WebXR preview
   await page.evaluate(() => window.__ULG_CRAFT__.setVisorPreset('ir'));
   await page.waitForTimeout(700);
   await page.screenshot({ path: 'test-results/voxelcraft-04-thermal-visor.png' });
+
+  await page.evaluate(() => {
+    window.__ULG_CRAFT__.setVisorPreset('vis');
+    window.__ULG_CRAFT__.webxr.setStereoPreview(true);
+  });
+  await page.waitForTimeout(450);
+  const xrCraft = await page.evaluate(() => ({
+    mode: window.__ULG_CRAFT__.webxr.getMode(),
+    stereo: window.__ULG_CRAFT__.webxr.isStereoActive(),
+    uncapturedErrors: window.__ULG_CRAFT__.uncapturedErrors
+  }));
+  expect(xrCraft.mode).toBe('stereo-preview');
+  expect(xrCraft.stereo).toBe(true);
+  expect(xrCraft.uncapturedErrors).toEqual([]);
+  await page.screenshot({ path: 'test-results/voxelcraft-05-sbs-stereo.png' });
+  await page.evaluate(() => window.__ULG_CRAFT__.webxr.setStereoPreview(false));
 
   const mutedOn = await page.evaluate(() => window.__ULG_CRAFT__.toggleAudio());
   const mutedOff = await page.evaluate(() => window.__ULG_CRAFT__.toggleAudio());

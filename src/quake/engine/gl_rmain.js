@@ -23,7 +23,7 @@ import {
 	R_InitParticles, R_SetParticleExternals, R_ClearParticles,
 	R_DrawParticles as R_DrawParticles_impl
 } from './r_part.js';
-import { isXRActive, isSbsStereoActive, getXRRig, XR_SetCamera, XR_SCALE, XR_GetControllerWorldPose } from './webxr.js';
+import { isXRActive, isSbsStereoActive, getSbsIpdM, getXRRig, XR_SetCamera, XR_SCALE, XR_GetControllerWorldPose } from './webxr.js';
 import {
 	cl, cl_visedicts, cl_numvisedicts, cl_dlights, cl_entities,
 	cl_static_entities, cl_temp_entities, cl_lightstyle
@@ -1280,6 +1280,7 @@ export function R_RenderView() {
 
 				_sbsTempCam = new THREE.PerspectiveCamera();
 				_sbsTempCam.matrixAutoUpdate = false;
+				_sbsTempCam.matrixWorldAutoUpdate = false;
 
 			}
 			const fullW = renderer.domElement.width || 1280;
@@ -1287,8 +1288,8 @@ export function R_RenderView() {
 			const halfW = Math.floor( fullW * 0.5 );
 			const cssW = renderer.domElement.clientWidth || window.innerWidth || 1280;
 			const cssH = renderer.domElement.clientHeight || window.innerHeight || 720;
-			const cssHalfW = cssW * 0.5;
-			const halfIpdQ = 0.064 * 0.5 * XR_SCALE; // 1.2 Quake units
+			const cssHalfW = Math.floor( cssW * 0.5 );
+			const halfIpdQ = getSbsIpdM() * 0.5 * XR_SCALE;
 
 			_sbsTempCam.fov = camera.fov;
 			_sbsTempCam.near = camera.near;

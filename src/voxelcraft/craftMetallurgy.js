@@ -31,7 +31,7 @@ export function buildSmeltingRecipes() {
     Object.freeze({
       id: 'smelt_iron',
       label: 'Smelt Iron',
-      equation: '2 Fe2O3 + C -> 2 Fe + CO2',
+      equation: '2 Fe2O3 + 3 C -> 4 Fe + 3 CO2',
       minTempK: 1150,
       inputs: Object.freeze([{ key: 'Fe2O3', qty: 2 }, { key: 'C', qty: 1 }]),
       outputs: Object.freeze([{ key: 'Fe', qty: 2 }]),
@@ -55,7 +55,7 @@ export function buildSmeltingRecipes() {
     Object.freeze({
       id: 'smelt_sic',
       label: 'Acheson SiC',
-      equation: 'SiO2 + 2 C -> SiC + CO',
+      equation: 'SiO2 + 3 C -> SiC + 2 CO',
       minTempK: 1800,
       inputs: Object.freeze([{ key: 'SiO2', qty: 1 }, { key: 'C', qty: 2 }]),
       outputs: Object.freeze([{ key: 'SiC', qty: 1 }]),
@@ -92,7 +92,7 @@ export function buildSmeltingRecipes() {
     Object.freeze({
       id: 'refine_fuel',
       label: 'Synth Fuel (C8H18)',
-      equation: '2 C + H2O -> C8H18 (H2+CO)',
+      equation: '8 C + 9 H2O -> C8H18 + 9/2 O2',
       minTempK: 680,
       inputs: Object.freeze([{ key: 'C', qty: 2 }, { key: 'H2O', qty: 1 }]),
       outputs: Object.freeze([{ key: 'C8H18', qty: 2 }]),
@@ -227,9 +227,12 @@ export function createCraftInventory(bank) {
     const toolInfo = bank.getMaterialInfo(pickaxe.matKey);
     const targetInfo = bank.getMaterialInfo(targetMatKey);
     const eff = computeToolEfficiency(toolInfo, targetInfo);
-    const hitsRequired = Math.max(1, Math.min(6, Math.ceil(1.35 / Math.max(0.25, eff.speedMultiplier))));
+    const durScale = pickaxe.durability < 0.25 ? (0.5 + 2.0 * pickaxe.durability) : 1.0;
+    const speedMultiplier = eff.speedMultiplier * durScale;
+    const hitsRequired = Math.max(1, Math.min(8, Math.ceil(1.35 / Math.max(0.2, speedMultiplier))));
     return {
       ...eff,
+      speedMultiplier,
       hitsRequired,
       toolKey: pickaxe.matKey,
       toolYieldSigma: toolInfo.yieldSigma,

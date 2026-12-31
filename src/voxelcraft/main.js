@@ -8,6 +8,7 @@
 
 import { initUlgWebGpu } from '../shared/ulgGpuContext.js';
 import { mountTouchControls } from '../shared/touchControls.js';
+import { createUlgWebXrManager } from '../shared/ulgWebXr.js';
 import { HOTBAR_MATERIAL_KEYS, createVoxelCraftWorld } from './voxelWorld.js';
 import { createCraftPhysics } from './ulgCraftPhysics.js';
 import { createPlayerController } from './playerController.js';
@@ -61,9 +62,16 @@ async function main() {
     getBiome: null,
     placeTorch: null,
     audioMuted: false,
-    toggleAudio: null
+    toggleAudio: null,
+    webxr: null
   };
   window.__ULG_CRAFT__ = state;
+  const revealHud = () => {
+    document.querySelector('.craft-hud')?.style.setProperty('visibility', 'visible');
+    document.querySelector('.crosshair')?.style.setProperty('visibility', 'visible');
+    document.getElementById('tool-bar')?.style.setProperty('visibility', 'visible');
+    document.getElementById('hotbar')?.style.setProperty('visibility', 'visible');
+  };
 
   try {
     const gpu = await initUlgWebGpu({ label: 'ulg-craft-webgpu', optionalFeatures: ['shader-f16'] });
@@ -87,6 +95,18 @@ async function main() {
     controller.state.yaw = -0.10;
     controller.state.pitch = -0.14;
     const renderer = createVoxelRenderer(gpu.device, format, world, physics.physics);
+    const xrManager = createUlgWebXrManager({ mode: 'native-webgpu', device: gpu.device, canvas });
+    await xrManager.probeSupport();
+    const xrSlot = document.getElementById('xr-btn-slot');
+    if (xrSlot) xrManager.mountVrButton(xrSlot);
+    state.webxr = {
+      getMode: () => xrManager.getMode(),
+      isStereoActive: () => xrManager.isStereoActive(),
+      setStereoPreview: (v) => xrManager.setStereoPreview(v),
+      toggleVr: () => xrManager.toggleVr(),
+      injectVirtualInput: (p) => xrManager.injectVirtualInput(p),
+      getSupport: () => xrManager.getSupport()
+    };
 
     renderer.flushDirtyChunks(96);
 
@@ -291,7 +311,7 @@ async function main() {
       const tx = hit ? hit.placeX : Math.floor(controller.state.pos[0] + controller.getForward()[0] * 2);
       const ty = hit ? hit.placeY : Math.floor(controller.state.pos[1] + 1);
       const tz = hit ? hit.placeZ : Math.floor(controller.state.pos[2] + controller.getForward()[2] * 2);
-      const ok = world.placeTorch(tx, ty, tz);
+      const ok = physics.placeTorch(tx, ty, tz);
       swingTimer = 0.25;
       return ok;
     };
@@ -439,11 +459,40 @@ async function main() {
     let fpsAccum = 0;
     let fpsFrames = 0;
     let lastHud = 0;
+    let lastXrFire = false;
+    let lastXrAlt = false;
+    let lastXrJump = false;
+    let lastXrGrip = false;
+    let lastXrVisor = false;
+    let hudRevealed = false;
 
     const frame = () => {
       const now = performance.now() / 1000;
       const dt = Math.min(0.05, Math.max(0.001, now - lastT));
       lastT = now;
+
+      const xrIn = xrManager.pollInput(dt);
+      if (xrIn.activeSources > 0 || xrManager.isStereoActive()) {
+        if (xrIn.moveX !== 0 || xrIn.moveY !== 0) {
+          controller.setTouchMove({ x: xrIn.moveX, y: xrIn.moveY });
+        }
+        if (xrIn.snapTurnRad !== 0) {
+          controller.state.yaw += xrIn.snapTurnRad;
+        }
+        if (xrIn.jump && !lastXrJump) controller.triggerJump();
+        if (xrIn.fire && !lastXrFire) actPrimary();
+        if (xrIn.altFire && !lastXrAlt) actPlace();
+        if (xrIn.gripRight && !lastXrGrip) {
+          state.selectedSlot = (state.selectedSlot + 1) % HOTBAR_MATERIAL_KEYS.length;
+          renderHotbar();
+        }
+        if (xrIn.buttonB && !lastXrVisor) cycleVisor();
+      }
+      lastXrFire = xrIn.fire;
+      lastXrAlt = xrIn.altFire;
+      lastXrJump = xrIn.jump;
+      lastXrGrip = xrIn.gripRight;
+      lastXrVisor = xrIn.buttonB;
 
       controller.update(dt);
       const eye = controller.getEyePos();
@@ -482,10 +531,16 @@ async function main() {
         heatmapMode: state.heatmapMode,
         targetHit: hit,
         equippedPickKey: physics.inventory.pickaxe.matKey,
-        swingPhase: swingTimer > 0 ? (1 - swingTimer / 0.28) : 0
+        swingPhase: swingTimer > 0 ? (1 - swingTimer / 0.28) : 0,
+        stereoActive: xrManager.isStereoActive(),
+        ipdM: xrManager.ipdM
       });
 
       state.frames += 1;
+      if (!hudRevealed) {
+        hudRevealed = true;
+        revealHud();
+      }
       fpsAccum += dt;
       fpsFrames += 1;
 
@@ -539,6 +594,7 @@ async function main() {
     };
     requestAnimationFrame(frame);
   } catch (err) {
+    revealHud();
     console.error('[ulg-craft] Fatal:', err);
     state.uncapturedErrors.push(String(err?.message || err));
     if (physEl) physEl.textContent = `ERROR: ${err?.message || err}`;

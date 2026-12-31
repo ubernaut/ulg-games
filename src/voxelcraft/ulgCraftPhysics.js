@@ -384,7 +384,25 @@ export function createCraftPhysics(device, world) {
     return excavated;
   }
 
+  function placeTorch(x, y, z) {
+    const ok = world.placeTorch(x, y, z);
+    if (ok) syncCellOccupancy(x, y, z);
+    return ok;
+  }
+
   function smeltRecipe(recipeId) {
+    const rec = inventory.recipes.find((r) => r.id === recipeId);
+    if (!rec) return { ok: false, reason: 'unknown_recipe' };
+    const crucibleTempK = world.getTemp(51, 22, 51);
+    const exothermicSelfStart = rec.isExothermic && rec.minTempK <= 1200;
+    if (!exothermicSelfStart && crucibleTempK < rec.minTempK) {
+      return {
+        ok: false,
+        reason: 'furnace_too_cold',
+        crucibleTempK,
+        requiredTempK: rec.minTempK
+      };
+    }
     const res = inventory.smelt(recipeId);
     if (!res.ok) return res;
     smeltedCount += 1;
@@ -487,6 +505,7 @@ export function createCraftPhysics(device, world) {
     triggerSodiumWaterReaction,
     smeltRecipe,
     stokeFurnace,
+    placeTorch,
     setPlayerProbe,
     runCollapseCheck,
     step,

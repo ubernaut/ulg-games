@@ -517,7 +517,7 @@ export function createFallbackSlipgateArena({
       const hit = destructionManager.inspectRay(originQ, jitter, 580);
       if (hit) {
         damageDronesAt(hit.hitPosQ, 48, 12);
-        last = destructionManager.applyImpact({ posQ: hit.hitPosQ, radiusQ: 34, blastEnergyJ: 5.5e4, heatJ: 8.5e4, peakPressurePa: 5.2e5, weaponKind: 'bullet' });
+        last = destructionManager.applyImpact({ posQ: hit.hitPosQ, radiusQ: 34, blastEnergyJ: 5.5e4, heatJ: 8.5e4, peakPressurePa: 5.2e5, weaponKind: 'bullet', viewerPosQ: originQ });
       }
     }
     return last;
@@ -540,7 +540,7 @@ export function createFallbackSlipgateArena({
     const hit = destructionManager.inspectRay(originQ, fwd, 560);
     const posQ = hit ? hit.hitPosQ : [originQ[0] + fwd[0] * 180, originQ[1] + fwd[1] * 180, originQ[2] + fwd[2] * 180];
     damageDronesAt(posQ, 110, 45);
-    return destructionManager.applyImpact({ posQ, radiusQ: 98, blastEnergyJ: 6.5e5, heatJ: 5.0e6, peakPressurePa: 2.3e6, forceCarve: true, weaponKind: 'explosion' });
+    return destructionManager.applyImpact({ posQ, radiusQ: 98, blastEnergyJ: 6.5e5, heatJ: 5.0e6, peakPressurePa: 2.3e6, forceCarve: true, weaponKind: 'explosion', viewerPosQ: originQ });
   }
 
   function fireLightning() {
@@ -549,7 +549,7 @@ export function createFallbackSlipgateArena({
     const hit = destructionManager.inspectRay(originQ, fwd, 560);
     const posQ = hit ? hit.hitPosQ : [originQ[0] + fwd[0] * 180, originQ[1] + fwd[1] * 180, originQ[2] + fwd[2] * 180];
     damageDronesAt(posQ, 74, 28);
-    return destructionManager.applyImpact({ posQ, radiusQ: 62, blastEnergyJ: 2.0e5, heatJ: 2.8e6, peakPressurePa: 1.0e6, weaponKind: 'lightning' });
+    return destructionManager.applyImpact({ posQ, radiusQ: 62, blastEnergyJ: 2.0e5, heatJ: 2.8e6, peakPressurePa: 1.0e6, weaponKind: 'lightning', viewerPosQ: originQ });
   }
 
   function fireActiveWeapon() {
@@ -589,14 +589,14 @@ export function createFallbackSlipgateArena({
     if (e.code === 'Digit1') setWeapon(1);
     if (e.code === 'Digit2') setWeapon(2);
     if (e.code === 'Digit3') setWeapon(3);
-    if (e.code === 'KeyV') onVisorCycle?.();
     if (e.code === 'KeyE') fireBlast();
     if (e.code === 'KeyL') fireLightning();
     if (e.code === 'Space' && onGround) { e.preventDefault(); playerVz = 270; onGround = false; }
   };
   const onKeyUp = (e) => keys.delete(e.code);
+  const onContextMenu = (e) => e.preventDefault();
 
-  renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+  renderer.domElement.addEventListener('contextmenu', onContextMenu);
   renderer.domElement.addEventListener('mousedown', onDown);
   renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
   window.addEventListener('mousemove', onMove);
@@ -611,6 +611,7 @@ export function createFallbackSlipgateArena({
   let lastXrFire = false;
   let lastXrAlt = false;
   let lastXrJump = false;
+  let lastXrVisor = false;
 
   const tick = () => {
     const now = performance.now() / 1000;
@@ -662,9 +663,11 @@ export function createFallbackSlipgateArena({
       if (xrIn.jump && !lastXrJump && onGround) { playerVz = 270; onGround = false; }
       if (xrIn.fire && !lastXrFire) fireActiveWeapon();
       if (xrIn.altFire && !lastXrAlt) fireLightning();
+      if (xrIn.buttonB && !lastXrVisor) onVisorCycle?.();
       lastXrFire = xrIn.fire;
       lastXrAlt = xrIn.altFire;
       lastXrJump = xrIn.jump;
+      lastXrVisor = xrIn.buttonB;
     }
 
     const fwd = getForward();
@@ -676,8 +679,9 @@ export function createFallbackSlipgateArena({
     if ((inLava || droneHit) && now - lastHazardAt > 0.65) {
       lastHazardAt = now;
       const dmg = inLava ? 12 : 8;
-      if (armor > 0) armor = Math.max(0, armor - Math.ceil(dmg * 0.5));
-      health = Math.max(10, health - dmg);
+      const absorbed = Math.min(armor, Math.ceil(dmg * 0.5));
+      armor -= absorbed;
+      health = Math.max(10, health - (dmg - absorbed));
     }
     const spd = (inWater ? 150 : 250) * dt;
     let mx = touchMove.x + (xrIn?.moveX || 0);
@@ -689,15 +693,16 @@ export function createFallbackSlipgateArena({
     const candX = Math.max(-200, Math.min(545, originQ[0] + (fx * my + rx * mx) * spd));
     const candY = Math.max(-230, Math.min(230, originQ[1] + (fy * my + ry * mx) * spd));
 
-    // Real collision against intact bulkhead window, lintel & flanking brick columns
-    const hitGlass = !glassPane.broken && Math.abs(candX - 240) < 22 && Math.abs(candY) < 60 && originQ[2] < 108;
-    const hitLintel = !lintel.broken && Math.abs(candX - 240) < 24 && Math.abs(candY) < 68 && originQ[2] > 116;
-    const hitLeftBrick = brickCols[0].some((b) => !b.broken && Math.abs(candX - 240) < 26 && Math.abs(candY - b.y) < 72 && Math.abs(originQ[2] - b.z) < 42);
-    const hitRightBrick = brickCols[1].some((b) => !b.broken && Math.abs(candX - 240) < 26 && Math.abs(candY - b.y) < 72 && Math.abs(originQ[2] - b.z) < 42);
-    if (!hitGlass && !hitLintel && !hitLeftBrick && !hitRightBrick) {
-      originQ[0] = candX;
-      originQ[1] = candY;
-    }
+    // Closed-seam collision against bulkhead glass, lintel & flanking brick columns with smooth wall sliding
+    const hitsBulkhead = (x, y) => {
+      const hitGlass = !glassPane.broken && Math.abs(x - 240) < 22 && Math.abs(y) < 72 && originQ[2] < 108;
+      const hitLintel = !lintel.broken && Math.abs(x - 240) < 24 && Math.abs(y) < 72 && originQ[2] > 116;
+      const hitLeftBrick = brickCols[0].some((b) => !b.broken && Math.abs(x - 240) < 26 && Math.abs(y - b.y) < 74 && Math.abs(originQ[2] - b.z) < 42);
+      const hitRightBrick = brickCols[1].some((b) => !b.broken && Math.abs(x - 240) < 26 && Math.abs(y - b.y) < 74 && Math.abs(originQ[2] - b.z) < 42);
+      return hitGlass || hitLintel || hitLeftBrick || hitRightBrick;
+    };
+    if (!hitsBulkhead(candX, originQ[1])) originQ[0] = candX;
+    if (!hitsBulkhead(originQ[0], candY)) originQ[1] = candY;
     if (!onGround) {
       playerVz -= 800 * dt;
       originQ[2] += playerVz * dt;
@@ -736,10 +741,10 @@ export function createFallbackSlipgateArena({
     if (stereoActive) {
       const cssW = renderer.domElement.clientWidth || window.innerWidth || 1280;
       const cssH = renderer.domElement.clientHeight || window.innerHeight || 720;
-      const cssHalfW = cssW * 0.5;
+      const cssHalfW = Math.floor(cssW * 0.5);
       const prevAspect = camera.aspect;
       const prevAutoClear = renderer.autoClear;
-      const halfIpdQ = 0.064 * 0.5 * 37.5; // 1.2 Quake units
+      const halfIpdQ = (xrMgr?.ipdM || 0.064) * 0.5 * 37.5;
       camera.aspect = Math.max(0.25, cssHalfW / Math.max(1, cssH));
       camera.updateProjectionMatrix();
       renderer.autoClear = false;
@@ -777,12 +782,23 @@ export function createFallbackSlipgateArena({
       fovYDeg: camera.fov,
       entityProbesQ: [originQ],
       clipBottomHud: true,
-      stereoActive
+      stereoActive,
+      ipdM: xrMgr?.ipdM || 0.064
     });
     onHudUpdate?.({ dt, originQ, fwd, probes });
     raf = requestAnimationFrame(tick);
   };
   raf = requestAnimationFrame(tick);
+
+  const resetArena = () => {
+    for (const col of brickCols) {
+      for (const b of col) { b.broken = false; b.mesh.visible = true; }
+    }
+    glassPane.broken = false; glassPane.mesh.visible = true;
+    lintel.broken = false; lintel.mesh.visible = true;
+    health = 100;
+    armor = 100;
+  };
 
   return {
     scene,
@@ -790,6 +806,7 @@ export function createFallbackSlipgateArena({
     renderer,
     originQ,
     getForward,
+    resetArena,
     attachManagers: ({ decalsManager, vfxManager, propsManager: pm }) => {
       attachedDecals = decalsManager || attachedDecals;
       attachedVfx = vfxManager || attachedVfx;
@@ -809,6 +826,7 @@ export function createFallbackSlipgateArena({
       window.removeEventListener('drop', onDrop);
       window.removeEventListener('dragover', onDragOver);
       document.removeEventListener('pointerlockchange', onPlChange);
+      renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
       window.removeEventListener('keydown', onKeyDown);
@@ -817,12 +835,21 @@ export function createFallbackSlipgateArena({
       lockHint.remove();
       crosshair.remove();
       statusBar.remove();
+      for (const r of rockets) scene.remove(r.mesh);
+      rockets.length = 0;
       attachedVfx?.dispose?.();
       attachedDecals?.dispose?.();
       attachedProps?.dispose?.();
-      rocketGeo.dispose();
-      rocketMat.dispose();
-      droneChassisGeo.dispose();
+      const geos = new Set([rocketGeo, droneChassisGeo]);
+      const mats = new Set([rocketMat]);
+      scene.traverse((obj) => {
+        if (obj.geometry) geos.add(obj.geometry);
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m && mats.add(m));
+        else if (obj.material) mats.add(obj.material);
+      });
+      geos.forEach((g) => g.dispose?.());
+      mats.forEach((m) => m.dispose?.());
+      scene.environment?.dispose?.();
       Object.values(textures).forEach((t) => { t.map.dispose(); t.normal.dispose(); });
       renderer.dispose();
     }

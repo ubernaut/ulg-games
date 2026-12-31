@@ -1348,14 +1348,16 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     clearTarget = true,
     uniformSlot = 0
   }) {
-    if (disposed || width < 1 || height < 1) return;
-    ensureRenderTargets(width, height);
+    if (disposed || !(width >= 1) || !(height >= 1)) return;
+    const w = Math.floor(width);
+    const h = Math.floor(height);
+    ensureRenderTargets(w, h);
     if (emSensorPreset !== null) setEmSensorPreset(emSensorPreset);
     const emVec = packEmSensorUniformVec4(curEmState);
-    const vx = viewport ? Math.min(width - 1, Math.max(0, Math.floor(viewport[0]))) : 0;
-    const vy = viewport ? Math.min(height - 1, Math.max(0, Math.floor(viewport[1]))) : 0;
-    const vw = viewport ? Math.max(1, Math.min(width - vx, Math.floor(viewport[2]))) : width;
-    const vh = viewport ? Math.max(1, Math.min(height - vy, Math.floor(viewport[3]))) : height;
+    const vx = viewport ? Math.min(w - 1, Math.max(0, Math.floor(viewport[0]))) : 0;
+    const vy = viewport ? Math.min(h - 1, Math.max(0, Math.floor(viewport[1]))) : 0;
+    const vw = viewport ? Math.max(1, Math.min(w - vx, Math.floor(viewport[2]))) : w;
+    const vh = viewport ? Math.max(1, Math.min(h - vy, Math.floor(viewport[3]))) : h;
     const dynOff = (uniformSlot & 1) * EYE_UNIFORM_STRIDE;
 
     // Directional sun orthographic shadow matrix snapped to world texels to eliminate shimmer
@@ -1377,7 +1379,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     uniformF32[56] = skyZenith[0]; uniformF32[57] = skyZenith[1]; uniformF32[58] = skyZenith[2]; uniformF32[59] = cutawayMaxY;
     uniformF32[60] = skyHorizon[0]; uniformF32[61] = skyHorizon[1]; uniformF32[62] = skyHorizon[2]; uniformF32[63] = fogDensity;
     uniformF32[64] = groundCol[0]; uniformF32[65] = groundCol[1]; uniformF32[66] = groundCol[2]; uniformF32[67] = volIntensity;
-    uniformF32[68] = width; uniformF32[69] = height; uniformF32[70] = 0.1; uniformF32[71] = 400.0;
+    uniformF32[68] = w; uniformF32[69] = h; uniformF32[70] = 0.1; uniformF32[71] = 400.0;
     uniformF32[72] = emVec[0]; uniformF32[73] = emVec[1]; uniformF32[74] = emVec[2]; uniformF32[75] = emVec[3];
     uniformF32[76] = enableShadows && opaqueMeshes.length > 0 ? 1.0 : 0.0;
     uniformF32[77] = 0.0022;
@@ -1557,13 +1559,15 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
   }
 
   function renderStereoFrame({ colorView, width, height, left, right, ...shared }) {
-    if (disposed || width < 1 || height < 1) return;
-    if (width < 2) {
+    if (disposed || !(width >= 1) || !(height >= 1)) return;
+    const w = Math.floor(width);
+    const h = Math.floor(height);
+    if (w < 2) {
       renderFrame({
         ...shared,
         colorView,
-        width,
-        height,
+        width: w,
+        height: h,
         viewProj: left.viewProj,
         invViewProj: left.invViewProj,
         cameraPos: left.cameraPos,
@@ -1582,17 +1586,17 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
       Math.max(8, Math.round(midY / 2) * 2 - 4),
       Math.round(midZ / 2) * 2
     ];
-    const halfW = Math.floor(width * 0.5);
+    const halfW = Math.floor(w * 0.5);
     renderFrame({
       ...shared,
       shadowCenter: stereoShadowCenter,
       colorView,
-      width,
-      height,
+      width: w,
+      height: h,
       viewProj: left.viewProj,
       invViewProj: left.invViewProj,
       cameraPos: left.cameraPos,
-      viewport: [0, 0, halfW, height],
+      viewport: [0, 0, halfW, h],
       clearTarget: true,
       updateShadows: true,
       uniformSlot: 0
@@ -1601,12 +1605,12 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
       ...shared,
       shadowCenter: stereoShadowCenter,
       colorView,
-      width,
-      height,
+      width: w,
+      height: h,
       viewProj: right.viewProj,
       invViewProj: right.invViewProj,
       cameraPos: right.cameraPos,
-      viewport: [halfW, 0, width - halfW, height],
+      viewport: [halfW, 0, w - halfW, h],
       clearTarget: false,
       updateShadows: false,
       uniformSlot: 1
@@ -1622,6 +1626,10 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     depthView = null;
     sceneColorTex = null;
     sceneColorView = null;
+    volBgA = null;
+    volBgB = null;
+    blitBg = null;
+    trBg = null;
     rtW = 0;
     rtH = 0;
     try { shadowTex.destroy(); } catch {}

@@ -192,7 +192,7 @@ export async function createQuakeUlgOverlay({ destructionManager, container = do
 
     if (stereoActive && overlayCanvas.width >= 2) {
       const poses = computeStereoEyePoses(eyeU, fwdU, upU, ipdM);
-      const halfAspect = (overlayCanvas.width * 0.5) / Math.max(1, overlayCanvas.height);
+      const halfAspect = Math.max(0.25, Math.floor(overlayCanvas.width * 0.5) / Math.max(1, overlayCanvas.height));
       const projS = mat4PerspectiveWebGpu(fovRad, halfAspect, nearM, farM);
       const lTgt = [poses.leftEye[0] + poses.forward[0] * 10, poses.leftEye[1] + poses.forward[1] * 10, poses.leftEye[2] + poses.forward[2] * 10];
       const rTgt = [poses.rightEye[0] + poses.forward[0] * 10, poses.rightEye[1] + poses.forward[1] * 10, poses.rightEye[2] + poses.forward[2] * 10];

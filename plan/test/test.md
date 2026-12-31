@@ -12,12 +12,12 @@ one task in that task's `Acceptance checks` section.
 - ICC executable verification gates (`architecture-verify`, `test-execution-oracle`, `completion-oracle --target ulg-games-suite`, `production-audit`, `guard-diff`, `gate-semantics-audit`, `find-stubbed-prod-paths`) and a read-only adversarial subagent audit run after each loop deploy.
 - External repositories (`/home/cos/projects/ulg`, `/home/cos/projects/peercompute`) and user-owned `plan/plan.md` remain unmodified.
 
-## Latest baseline run (2026-12-30, Loop 3)
+## Latest baseline run (2026-12-30, Loop 4)
 
-- `npm test`: **29/29 passed** (`678 ms`, includes `FrameUniforms` layout, zenith/nadir IPD, WebXR concurrency/cleanup, multi-source `pollInput`, and Quake `XR_SCALE = 37.5` / AABB `findNearestSurface` / `viewerPosQ` decal tests).
-- `npm run build`: **passed** (`vite v8.4.6`, `469 ms`).
-- `npm run test:e2e`: **10/10 passed** (`1.8m`, `0` errors; includes Quake SBS stereo preview + Road Rash `totalSpawned > 0`).
-- `npm run test:videocap`: **4/4 passed** (`53.0s`, `0` errors; all 4 Loop 3 WebM videos watched via `read_file`).
+- `npm test`: **31/31 passed** (`1039 ms`, includes live WGSL `FrameUniforms` parser, WebXR exit/re-entry race, and Craft DDA/torches/cave-grass/water-yDrop/dull-pickaxe/stoichiometry tests).
+- `npm run build`: **passed** (`vite v8.4.6`, `525 ms`).
+- `npm run test:e2e`: **10/10 passed** (`1.7m`, `0` errors; includes Craft crucible gate + SBS stereo preview, Quake SBS stereo, Road Rash `totalSpawned > 0`).
+- `npm run test:videocap`: **4/4 passed** (`54.0s`, `0` errors; all 4 Loop 4 WebM videos watched via `read_file`).
 
 ## Special environments or fixtures
 

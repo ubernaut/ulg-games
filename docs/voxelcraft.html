@@ -4,17 +4,18 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ULG-Craft — First-Principles Native WebGPU Voxel Sandbox</title>
-  <script type="module" crossorigin src="./assets/voxelcraft-Bg678YCr.js"></script>
+  <script type="module" crossorigin src="./assets/voxelcraft-enLunCDC.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/ulgGpuContext-DH8E5u2X.js">
-  <link rel="modulepreload" crossorigin href="./assets/ulgPbrGpuRenderer-Q4k_HDON.js">
+  <link rel="modulepreload" crossorigin href="./assets/ulgPbrGpuRenderer-dl6Cvr2W.js">
+  <link rel="modulepreload" crossorigin href="./assets/ulgWebXr-awfz0cqZ.js">
   <link rel="stylesheet" crossorigin href="./assets/voxelcraft-CzPPsNzW.css">
 </head>
 <body>
   <canvas id="craft-canvas"></canvas>
-  <div class="crosshair">+</div>
+  <div class="crosshair" style="visibility:hidden">+</div>
   <div id="mine-bar" class="mine-bar hidden"><div id="mine-bar-fill" class="mine-bar-fill"></div></div>
 
-  <div class="craft-hud">
+  <div class="craft-hud" style="visibility:hidden">
     <div class="hud-head">
       <span class="hud-badge">ULG2-CRAFT</span>
       <a href="./index.html" class="hud-link">Hub</a>
@@ -44,6 +45,7 @@
         <button id="btn-thermite-demo" class="hud-btn hud-btn-warn">Thermite</button>
         <button id="btn-audio" class="hud-btn">Sound: ON</button>
       </div>
+      <div id="xr-btn-slot" class="hud-btn-row"></div>
       <div class="hud-hint">WASD move · Space jump · F fly · Hold LMB mine · RMB place · Q torch · H mode · V visor · N sun · C forge · M sound</div>
     </div>
   </div>
@@ -56,12 +58,12 @@
     <div id="craft-drawer-body" class="drawer-body"></div>
   </div>
 
-  <div id="tool-bar" class="tool-bar">
+  <div id="tool-bar" class="tool-bar" style="visibility:hidden">
     <span id="tool-bar-label">Pick: Cu</span>
     <div class="tool-bar-track"><div id="tool-bar-fill" class="tool-bar-fill"></div></div>
     <span id="tool-bar-pct">100%</span>
   </div>
-  <div id="hotbar" class="hotbar"></div>
+  <div id="hotbar" class="hotbar" style="visibility:hidden"></div>
 
 </body>
 </html>

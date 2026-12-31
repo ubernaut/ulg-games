@@ -120,7 +120,12 @@ test('Videocap playtest: ULG-Craft movement, Forge drawer, collapse, chemistry &
   await page.waitForTimeout(700);
   await page.keyboard.press('KeyV'); // IR visor
   await page.waitForTimeout(700);
-  await page.evaluate(() => window.__ULG_CRAFT__.setVisorPreset('vis'));
+  await page.evaluate(() => {
+    window.__ULG_CRAFT__.setVisorPreset('vis');
+    window.__ULG_CRAFT__.webxr.setStereoPreview(true);
+  });
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => window.__ULG_CRAFT__.webxr.setStereoPreview(false));
   await page.waitForTimeout(300);
 
   const info = await page.evaluate(() => ({

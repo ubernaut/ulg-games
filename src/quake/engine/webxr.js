@@ -25,6 +25,7 @@ const _aimForward = new THREE.Vector3();
 
 let xrSessionActive = false;
 let sbsStereoActive = false;
+let sbsIpdM = 0.064;
 let xrRig = null; // THREE.Group — NOT in scene, positioned at vieworg/XR_SCALE each frame
 let controllerRight = null; // right controller targetRay (pointer) space
 let _scene = null; // scene reference for scale toggling
@@ -60,6 +61,19 @@ export function isSbsStereoActive() {
 
 }
 
+export function setSbsIpdM( ipd ) {
+
+	const v = Number( ipd );
+	if ( Number.isFinite( v ) && v >= 0 ) sbsIpdM = v;
+
+}
+
+export function getSbsIpdM() {
+
+	return sbsIpdM;
+
+}
+
 export function getXRRig() {
 
 	return xrRig;
@@ -81,6 +95,7 @@ export function getXRRig() {
 export function XR_Init( scene ) {
 
 	if ( renderer == null ) return;
+	if ( _scene === scene && xrRig != null ) return;
 
 	_scene = scene;
 

@@ -18,6 +18,7 @@ import {
 	entity_t, beam_t
 } from './client.js';
 import { CL_AllocDlight } from './cl_main.js';
+import { r_origin } from './render.js';
 import { getActiveQuakeDestruction, notifyQuakeMuzzleFlash } from '../ulgQuakeDestruction.js';
 import { VectorCopy, VectorSubtract, VectorNormalize, vec3_origin, M_PI } from './mathlib.js';
 import { S_PrecacheSound, S_StartSound } from './snd_dma.js';
@@ -75,7 +76,7 @@ function CL_ParseBeam( m ) {
 	// Thunderbolt Joule heating: deposits thermal energy capable of melting steel/stone
 	notifyQuakeMuzzleFlash( start, 0x67e8f9 );
 	const d = getActiveQuakeDestruction();
-	if ( d ) d.applyImpact( { posQ: end, radiusQ: 54, blastEnergyJ: 1.6e5, heatJ: 2.2e6, peakPressurePa: 7.5e5, weaponKind: 'lightning' } );
+	if ( d ) d.applyImpact( { posQ: end, radiusQ: 54, blastEnergyJ: 1.6e5, heatJ: 2.2e6, peakPressurePa: 7.5e5, weaponKind: 'lightning', viewerPosQ: r_origin } );
 
 	// Use server time (cl.mtime[0]) for beam timing to avoid mismatch with
 	// client-side prediction which modifies cl.time
@@ -145,7 +146,7 @@ export function CL_ParseTEnt() {
 			pos[ 2 ] = MSG_ReadCoord();
 			R_RunParticleEffect( pos, vec3_origin, 226, 20 );
 			const d = getActiveQuakeDestruction();
-			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 22, blastEnergyJ: 2.2e4, heatJ: 1.6e5, peakPressurePa: 3.2e5, weaponKind: 'bullet' } );
+			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 22, blastEnergyJ: 2.2e4, heatJ: 1.6e5, peakPressurePa: 3.2e5, weaponKind: 'bullet', viewerPosQ: r_origin } );
 			S_StartSound( - 1, 0, cl_sfx_knighthit, pos, 1, 1 );
 			break;
 		}
@@ -157,7 +158,7 @@ export function CL_ParseTEnt() {
 			R_RunParticleEffect( pos, vec3_origin, 0, 10 );
 			notifyQuakeMuzzleFlash( pos, 0xffd27a );
 			const d = getActiveQuakeDestruction();
-			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 20, blastEnergyJ: 1.8e4, heatJ: 3.0e4, peakPressurePa: 2.8e5, weaponKind: 'bullet' } );
+			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 20, blastEnergyJ: 1.8e4, heatJ: 3.0e4, peakPressurePa: 2.8e5, weaponKind: 'bullet', viewerPosQ: r_origin } );
 			if ( Math.random() * 5 | 0 )
 				S_StartSound( - 1, 0, cl_sfx_tink1, pos, 1, 1 );
 			else {
@@ -182,7 +183,7 @@ export function CL_ParseTEnt() {
 			R_RunParticleEffect( pos, vec3_origin, 0, 20 );
 			notifyQuakeMuzzleFlash( pos, 0xffcc66 );
 			const d = getActiveQuakeDestruction();
-			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 24, blastEnergyJ: 3.2e4, heatJ: 5.5e4, peakPressurePa: 4.5e5, weaponKind: 'bullet' } );
+			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 24, blastEnergyJ: 3.2e4, heatJ: 5.5e4, peakPressurePa: 4.5e5, weaponKind: 'bullet', viewerPosQ: r_origin } );
 			if ( Math.random() * 5 | 0 )
 				S_StartSound( - 1, 0, cl_sfx_tink1, pos, 1, 1 );
 			else {
@@ -207,7 +208,7 @@ export function CL_ParseTEnt() {
 			R_RunParticleEffect( pos, vec3_origin, 0, 20 );
 			notifyQuakeMuzzleFlash( pos, 0xffd27a );
 			const d = getActiveQuakeDestruction();
-			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 24, blastEnergyJ: 2.5e4, heatJ: 4.5e4, peakPressurePa: 3.5e5, weaponKind: 'bullet' } );
+			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 24, blastEnergyJ: 2.5e4, heatJ: 4.5e4, peakPressurePa: 3.5e5, weaponKind: 'bullet', viewerPosQ: r_origin } );
 			break;
 		}
 
@@ -217,9 +218,8 @@ export function CL_ParseTEnt() {
 			pos[ 1 ] = MSG_ReadCoord();
 			pos[ 2 ] = MSG_ReadCoord();
 			R_ParticleExplosion( pos );
-			notifyQuakeMuzzleFlash( pos, 0xff9a44 );
 			const d = getActiveQuakeDestruction();
-			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 82, blastEnergyJ: 4.2e5, heatJ: 4.8e6, peakPressurePa: 1.8e6, weaponKind: 'explosion' } );
+			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 82, blastEnergyJ: 4.2e5, heatJ: 4.8e6, peakPressurePa: 1.8e6, weaponKind: 'explosion', viewerPosQ: r_origin } );
 			const dl = CL_AllocDlight( 0 );
 			VectorCopy( pos, dl.origin );
 			dl.radius = 350;
@@ -262,7 +262,7 @@ export function CL_ParseTEnt() {
 			pos[ 2 ] = MSG_ReadCoord();
 			R_LavaSplash( pos );
 			const d = getActiveQuakeDestruction();
-			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 64, blastEnergyJ: 2.2e5, heatJ: 1.4e6, peakPressurePa: 9.0e5, weaponKind: 'thermal' } );
+			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 64, blastEnergyJ: 2.2e5, heatJ: 1.4e6, peakPressurePa: 9.0e5, weaponKind: 'thermal', viewerPosQ: r_origin } );
 			break;
 		}
 

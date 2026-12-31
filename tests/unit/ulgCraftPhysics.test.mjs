@@ -123,3 +123,51 @@ test('Granular sand falls under gravity while vitrified SiO2 glass stays suspend
   assert.equal(world.getMat(30, 30, 30), world.ids.sand, 'sand should land cleanly on granite floor');
   assert.equal(world.getMat(32, 35, 30), world.ids.sand, 'vitrified glass must remain suspended');
 });
+
+test('Craft Loop 4: DDA raycast, non-solid torches, cave sky-access grass, water yDrop parity, dull tool penalty & stoichiometry', () => {
+  const world = createVoxelCraftWorld({ seed: 4207 });
+  // Place a solid test block in open sky at (10, 40, 10) and cast along -X
+  world.setVoxel(10, 40, 10, world.ids.granite, 293.15);
+  world.setVoxel(11, 40, 10, 0, 293.15);
+  const hit = world.raycast([13.2, 40.5, 10.5], [-1, 0, 0], 6.0);
+  assert.ok(hit, 'DDA raycast must hit solid voxel');
+  assert.equal(hit.x, 10);
+  assert.equal(hit.placeX, 11, 'DDA placement voxel must be entry face neighbor (+X)');
+
+  // Torches are non-solid
+  world.placeTorch(12, 40, 10);
+  assert.equal(world.isTorchVoxel(12, 40, 10), true);
+  assert.equal(world.isSolid(12, 40, 10), false, 'torch must not act as a solid collision block');
+
+  // Sky-access check returns false under solid stone roof
+  world.setVoxel(14, 30, 14, world.ids.clay, 293.15);
+  world.setVoxel(14, 31, 14, 0, 293.15);
+  world.setVoxel(14, 35, 14, world.ids.granite, 293.15);
+  assert.equal(world.hasSkyAccess(14, 31, 14), false, 'underground cell under roof must lack sky access');
+
+  // Water top-vertex yDrop applies to side faces as well as +Y face (no 0.14 seam)
+  world.setVoxel(16, 40, 16, world.ids.water, 290.0);
+  world.setVoxel(16, 41, 16, 0, 293.15);
+  world.setVoxel(17, 40, 16, 0, 293.15);
+  world.setVoxel(15, 40, 16, 0, 293.15);
+  world.setVoxel(16, 40, 17, 0, 293.15);
+  world.setVoxel(16, 40, 15, 0, 293.15);
+  const geo = buildChunkGeometry(world, 1, 1);
+  let maxWaterY = -Infinity;
+  for (let i = 0; i < geo.transVerts.length; i += SOLID_VERTEX_FLOATS) {
+    const vx = geo.transVerts[i], vy = geo.transVerts[i + 1], vz = geo.transVerts[i + 2];
+    if (vx >= 16 && vx <= 17 && vz >= 16 && vz <= 17 && vy >= 40 && vy <= 41.01) {
+      if (vy > maxWaterY) maxWaterY = vy;
+    }
+  }
+  assert.ok(Math.abs(maxWaterY - 40.86) < 1e-3, `water side & top vertices must drop uniformly to 40.86, got ${maxWaterY}`);
+
+  // Dull pickaxe penalty below 0.25 durability + balanced smelting equations
+  const inv = createCraftInventory(world.bank);
+  const freshEff = inv.evaluateMining('KAlSi3O8');
+  inv.pickaxe.durability = 0.05;
+  const dullEff = inv.evaluateMining('KAlSi3O8');
+  assert.ok(dullEff.speedMultiplier < freshEff.speedMultiplier, 'dull pickaxe must mine slower');
+  const ironRec = buildSmeltingRecipes().find((r) => r.id === 'smelt_iron');
+  assert.equal(ironRec.equation, '2 Fe2O3 + 3 C -> 4 Fe + 3 CO2');
+});

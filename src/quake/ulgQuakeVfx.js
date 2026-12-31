@@ -93,6 +93,9 @@ export function createQuakeVfxManager(scene) {
 
   function spawnMuzzleFlash(posQ, colorHex = 0xffbb55, peakIntensity = 36) {
     if (!posQ) return;
+    if (muzzleLightAge < muzzleLightMax && peakIntensity < muzzleLight.intensity) {
+      return;
+    }
     muzzleLight.color.setHex(colorHex);
     muzzleLight.position.set(posQ[0], posQ[1], posQ[2]);
     muzzleLightPeak = peakIntensity;
@@ -147,6 +150,7 @@ export function createQuakeVfxManager(scene) {
       transparent: true,
       opacity,
       depthWrite: false,
+      rotation: streak ? Math.atan2(velQ[1] || 0, velQ[0] || 0) : 0,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending
     });
     const sprite = new THREE.Sprite(mat);

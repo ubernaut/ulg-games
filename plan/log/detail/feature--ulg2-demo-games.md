@@ -130,3 +130,29 @@ Build three demo games using the `ulg2` branch of ULG:
   - `voxelcraft-loop.webm`: Fixing `eye_rect` restored crystal-clear Beer-Lambert water refraction & FVM occlusion (`00:06–00:10`). Queued `#tool-bar` early flash (`00:00`) for Loop 4.
   - `fortress-loop.webm`: Continuous C0 `ulg_lwir_ironbow` pops `2241 K` cave-in/forge cleanly (`00:13`). Queued speech bubble overlap (`00:08–00:11`) for Loop 5.
   - `roadrash-loop.webm`: Telemetry intact (`MPM: 56 pts (18 molten)`, `427 K`) + clean Sierra swap reset (`00:07`). Queued stale `POS 8 / 12` flash (`00:00–00:01`) and CSS IR visor (`00:08–00:10`) for Loop 6.
+
+### Loop 3 Adversarial Audit Summary (`11ffdf7`, read-only research subagent)
+
+- Verified Loop 2's P0 fixes (`FrameUniforms` 608 B / `eye_rect` 148, `ulg_is_ir_visor`, `stereoShadowCenter`, `hub` dispose, `probeReadBuf.unmap`) CLEAN; caught 1 new P0 & 9 P1 findings (all resolved in Loop 4):
+  - P0 #1: `XR_Init(scene)` never called in full Quake (`isXRActive()` stayed `false` on real HMD sessions).
+  - P1 #1–#9: `preserveTelemetry` JS/GPU drift & stale `pendingBlasts`, `exit()`+re-enter `enteringPromise` race, `detonatedExploboxes` bare index reuse, fatal `#loading` lock, SBS `halfAspect` clamp & `cssHalfW` floor & custom `ipdM`, `detonateProp()` disposal leak, fallback bulkhead gap/brick restore/armor/dispose, `TE_EXPLOSION` double muzzle flash + missing `viewerPosQ`, full Quake XR `moveX/moveY/jump` + fallback `buttonB`, and double `KeyV` in fallback.
+
+## 2026-12-30 — Loop 4: Loop 3 P0/P1 Fixes, 5/5 Oracle Config & ULG-Craft WebXR + Survival Polish
+
+### Changes
+
+- **ICC Oracle Config (`.icc/completion-oracles.yaml`):** Updated `unit` and `e2e` severity from unsupported `critical` to `high` so all 5 criteria load cleanly.
+- **Shared & Quake P0/P1 Fixes (`ulgPhysicsBridge.js`, `ulgWebXr.js`, `ulgPbrGpuRenderer.js`, `quake/engine/{webxr,gl_rmain,cl_tent}.js`, `quake/{main,ulgQuakeOverlay,ulgQuakeVfx,ulgQuakeProps,ulgQuakeFallbackArena}.js`):** Wired `XR_Init(scene)` + HMD overlay suppression, `setSbsIpdM`, `liveParticleCount` + `probeEpoch` + clearing `pendingBlasts` on slide recenter, `enteringPromise` clear in `exit()`, NaN/floor viewport guards + nulling bind groups, `WeakSet` explobox tracking, fatal `revealHud()` + 8 s fallback timer, `viewerPosQ` on all `cl_tent.js` / fallback impacts, `disposeObject3D` in `detonateProp`, fallback closed-seam collision with sliding/armor absorption/`resetArena`/full disposal, removed double `KeyV`, and added full Quake XR `moveX/moveY/jump`.
+- **ULG-Craft WebXR & Loop 1 Fixes (`voxelcraft.html`, `src/voxelcraft/{main,voxelRenderer,chunkMesher,voxelWorld,craftMetallurgy,ulgCraftPhysics}.js`):** Integrated `createUlgWebXrManager` + `#btn-vr` + 6DoF input + native WebGPU `renderStereoFrame()`, hid HUD until frame 1, applied uniform water side+top `-0.14` `yDrop`, added `hasSkyAccess` cave grass guard, made torches non-solid with `syncCellOccupancy`, replaced `0.08` march with exact 3D Amanatides-Woo DDA raycast, disabled direct sun shadows at night, raised starter furnace hearth to `1260 K` with crucible temperature gate on `smeltRecipe()`, balanced stoichiometry strings, and added dull pickaxe penalty below `25%` durability.
+- **Tests:** Live WGSL `FrameUniforms` parser + `exit()`/re-enter test (`ulgWebXr.test.mjs`), Craft Loop 4 unit suite (`ulgCraftPhysics.test.mjs`), Craft crucible gate & SBS stereo E2E + videocap segment.
+
+### Verification
+
+- `npm test`: **31/31 passed** (`1039 ms`).
+- `npm run build`: **passed** (`525 ms`).
+- `npm run test:e2e`: **10/10 passed** (`1.7m`, `0` errors).
+- `npm run test:videocap`: **4/4 passed** (`54.0s`, `0` errors). All 4 Loop 4 WebM videos watched via `read_file`:
+  - `voxelcraft-loop.webm`: Zero early `#tool-bar` flash (`00:00`), Crucible `1260 K` / balanced equations (`00:03`), uniform water edges (`00:06–00:07`), and clean aligned native WebGPU SBS stereo (`00:08–00:09`). Noted held pickaxe viewmodel not visible at `oz = 0.46` (queued for Loop 8).
+  - `quake-loop.webm`: Clean loading (`00:00–00:01`), drum detonation (`Props: 1 blown`, `422 K · 139 kPa`), IR (`00:07`), and crisp SBS stereo (`00:08`).
+  - `fortress-loop.webm`: Deep indigo stone + blazing `2243 K` hot-spots (`00:13`); speech bubble overlap (`00:08–00:12`) queued for Loop 5.
+  - `roadrash-loop.webm`: `MPM: 96 pts (90 molten)`, `479 K`, clean Sierra reset (`00:07`); stale `POS 8 / 12` flash & CSS IR queued for Loop 6.
