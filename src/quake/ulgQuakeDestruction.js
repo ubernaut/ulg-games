@@ -132,6 +132,7 @@ export function createQuakeDestructionManager({
     carvedTriCount = 0;
     for (const c of cells.values()) {
       c.damage = 0;
+      c.crackStage = 0;
       c.carved = false;
       c.tempK = c.baseTempK;
     }
@@ -209,6 +210,7 @@ export function createQuakeDestructionManager({
           texName: rec.texName,
           maxHealth: stats.baseHealth,
           damage: 0,
+          crackStage: 0,
           baseTempK: stats.baseTempK,
           tempK: stats.baseTempK,
           destructible: stats.destructible,
@@ -487,6 +489,24 @@ export function createQuakeDestructionManager({
       }
       const dmgAdd = forceCarve && dist <= r ? 2.0 : stressRatio * thermalWeak * weaponMult;
       cell.damage += dmgAdd;
+
+      if (!cell.carved && onDecalCallback && cell.surfaces?.length) {
+        const nextStage = cell.damage >= 0.7 ? 2 : (cell.damage >= 0.35 ? 1 : 0);
+        if (nextStage > (cell.crackStage || 0)) {
+          cell.crackStage = nextStage;
+          const surf = cell.surfaces[0];
+          if (!surf.carved && surf.vertsQ?.length >= 9) {
+            onDecalCallback({
+              posQ: cell.posQ,
+              normalQ: estimateSurfaceNormalQ(surf, originOffsetQ),
+              matKey: cell.matKey,
+              weaponKind: 'fracture',
+              radiusQ: 32 + nextStage * 18,
+              carved: false
+            });
+          }
+        }
+      }
 
       if (!cell.carved && cell.damage >= 1.0 && dist <= r * 1.15) {
         cell.carved = true;

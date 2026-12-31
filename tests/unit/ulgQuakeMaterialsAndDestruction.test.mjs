@@ -141,3 +141,42 @@ test('Quake M2 weapon-material physics: Thunderbolt chain arcs, glass vs steel b
   const occTris = mgr.buildOccluderTrianglesUlg([120, 0, 16], 900, 5000);
   assert.ok(occTris.length >= 9, 'distant intact wall should remain in occluder triangles');
 });
+
+test('Quake M14: findFloorZAt grounding, dielectric Thunderbolt arcing & progressive fracture cracks', () => {
+  const mgr = createQuakeDestructionManager({ worldOriginOffsetQ: [0, 0, 0] });
+  mgr.setWorldBounds([-512, -512, -64], [512, 512, 256]);
+  const decals = [];
+  mgr.setCallbacks({ onDecal: (d) => decals.push(d) });
+
+  const stub = { setVisibleAt() {} };
+  // Flat floor at z=0 spanning x=[0..200], y=[-100..100]
+  mgr.registerSurfaceInstance({
+    mesh: stub, instanceId: 0, texName: 'city1_7',
+    positionsF32: new Float32Array([0, -100, 0, 200, -100, 0, 200, 100, 0, 0, -100, 0, 200, 100, 0, 0, 100, 0])
+  });
+  // Raised ledge at z=32 (outside +10 floor band)
+  mgr.registerSurfaceInstance({
+    mesh: stub, instanceId: 0, texName: 'stone1_1',
+    positionsF32: new Float32Array([80, 10, 32, 120, 10, 32, 120, 40, 32])
+  });
+  assert.equal(mgr.findFloorZAt(100, 20, 0), 0, 'findFloorZAt ignores raised ledges outside +10 band');
+
+  // Insulating glass pane at x=160
+  mgr.registerSurfaceInstance({
+    mesh: stub, instanceId: 0, texName: 'window1_1',
+    positionsF32: new Float32Array([160, -24, 0, 160, 24, 0, 160, 0, 64])
+  });
+  // Metal conductor nearby for dielectric arc target
+  mgr.registerSurfaceInstance({
+    mesh: stub, instanceId: 0, texName: 'metal1_1',
+    positionsF32: new Float32Array([200, -24, 0, 200, 24, 0, 200, 0, 64])
+  });
+
+  // Thunderbolt hitting insulator still emits dielectric breakdown arc
+  mgr.applyImpact({ posQ: [160, 0, 32], radiusQ: 48, blastEnergyJ: 1.5e5, heatJ: 1.2e6, peakPressurePa: 6.5e5, weaponKind: 'lightning' });
+  assert.ok(mgr.getStats().lightningArcCount >= 1, 'dielectric breakdown arc emitted on insulator hit');
+
+  // Light bullet hits on steel trigger progressive fracture crack decal before breach
+  mgr.applyImpact({ posQ: [200, 0, 32], radiusQ: 44, blastEnergyJ: 2e4, heatJ: 2e4, peakPressurePa: 1.8e6, weaponKind: 'bullet' });
+  assert.ok(decals.some((d) => d.weaponKind === 'fracture'), 'progressive fracture decal emitted on partial damage');
+});

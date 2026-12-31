@@ -92,7 +92,30 @@ function buildDecalTextures() {
     ctx.fillRect(0, 0, s, s);
   });
 
-  return { blastColor, blastEmissive, bulletColor, glassCrack, plasmaBurn };
+  const fractureCrack = makeCanvasTexture(128, (ctx, s) => {
+    const cx = s * 0.5;
+    ctx.clearRect(0, 0, s, s);
+    for (let i = 0; i < 6; i += 1) {
+      let x = cx, y = cx;
+      let a = (i / 6) * Math.PI * 2 + (i % 2) * 0.35;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let step = 0; step < 4; step += 1) {
+        a += ((i * 7 + step * 13) % 5 - 2) * 0.24;
+        x += Math.cos(a) * 14;
+        y += Math.sin(a) * 14;
+        ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = 'rgba(12, 10, 8, 0.86)';
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(148, 138, 126, 0.35)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+  });
+
+  return { blastColor, blastEmissive, bulletColor, glassCrack, plasmaBurn, fractureCrack };
 }
 
 export function createQuakeDecalManager(scene) {
@@ -102,9 +125,12 @@ export function createQuakeDecalManager(scene) {
 
   const tex = buildDecalTextures();
   const quadGeo = new THREE.PlaneGeometry(1, 1);
+  const rubbleGeo = new THREE.DodecahedronGeometry(1, 0);
 
   const decals = []; // { mesh, mat, ageS, coolDurationS, baseEmissive }
   const MAX_DECALS = 96;
+  const rubblePool = [];
+  const MAX_RUBBLE = 48;
 
   // Dynamic light pool for rocket explosions, plasma bolts & metallic sparks
   const lightPool = [];
@@ -141,7 +167,12 @@ export function createQuakeDecalManager(scene) {
     let coolDurationS = 3.2;
     let size = Math.max(46, Math.min(130, radiusQ * 1.15));
 
-    if (weaponKind === 'bullet') {
+    if (weaponKind === 'fracture') {
+      map = tex.fractureCrack;
+      emissiveMap = null;
+      baseEmissive = 0;
+      size = Math.max(36, Math.min(72, radiusQ * 0.85));
+    } else if (weaponKind === 'bullet') {
       if (matKey === 'SiO2') {
         map = tex.glassCrack;
         emissiveMap = null;
@@ -194,6 +225,37 @@ export function createQuakeDecalManager(scene) {
       group.remove(old.mesh);
       old.mat.dispose();
     }
+
+    // Spawn 4-6 grounded 3D angular rubble rim rocks around blast crater perimeter
+    if (weaponKind === 'explosion') {
+      const tangentA = Math.abs(nVec.z) < 0.9
+        ? new THREE.Vector3(-nVec.y, nVec.x, 0).normalize()
+        : new THREE.Vector3(1, 0, 0);
+      const tangentB = new THREE.Vector3().crossVectors(nVec, tangentA).normalize();
+      const rockColor = matKey === 'Fe' ? 0x4b5563 : (matKey === 'Al2FeSi4O13' ? 0x6b3a2e : 0x3b352f);
+      const rCount = 5;
+      for (let i = 0; i < rCount; i += 1) {
+        const ang = (i / rCount) * Math.PI * 2 + Math.random() * 0.5;
+        const rad = size * (0.28 + Math.random() * 0.22);
+        const rMat = new THREE.MeshStandardMaterial({ color: rockColor, roughness: 0.92, metalness: matKey === 'Fe' ? 0.65 : 0.08 });
+        const rock = new THREE.Mesh(rubbleGeo, rMat);
+        rock.position.set(
+          posQ[0] + (tangentA.x * Math.cos(ang) + tangentB.x * Math.sin(ang)) * rad + nVec.x * 2.2,
+          posQ[1] + (tangentA.y * Math.cos(ang) + tangentB.y * Math.sin(ang)) * rad + nVec.y * 2.2,
+          posQ[2] + (tangentA.z * Math.cos(ang) + tangentB.z * Math.sin(ang)) * rad + nVec.z * 2.2
+        );
+        const rs = 2.6 + Math.random() * 3.4;
+        rock.scale.set(rs, rs * (0.7 + Math.random() * 0.5), rs * 0.65);
+        rock.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+        group.add(rock);
+        rubblePool.push({ mesh: rock, mat: rMat });
+        if (rubblePool.length > MAX_RUBBLE) {
+          const old = rubblePool.shift();
+          group.remove(old.mesh);
+          old.mat.dispose();
+        }
+      }
+    }
   }
 
   function update(dtS) {
@@ -220,11 +282,14 @@ export function createQuakeDecalManager(scene) {
   function clear() {
     for (const d of decals) { group.remove(d.mesh); d.mat.dispose(); }
     decals.length = 0;
+    for (const r of rubblePool) { group.remove(r.mesh); r.mat.dispose(); }
+    rubblePool.length = 0;
   }
 
   function dispose() {
     clear();
     quadGeo.dispose();
+    rubbleGeo.dispose();
     Object.values(tex).forEach((t) => t.dispose());
     scene?.remove(group);
   }
