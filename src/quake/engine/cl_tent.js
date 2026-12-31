@@ -18,7 +18,7 @@ import {
 	entity_t, beam_t
 } from './client.js';
 import { CL_AllocDlight } from './cl_main.js';
-import { getActiveQuakeDestruction } from '../ulgQuakeDestruction.js';
+import { getActiveQuakeDestruction, notifyQuakeMuzzleFlash } from '../ulgQuakeDestruction.js';
 import { VectorCopy, VectorSubtract, VectorNormalize, vec3_origin, M_PI } from './mathlib.js';
 import { S_PrecacheSound, S_StartSound } from './snd_dma.js';
 import { R_RunParticleEffect, R_ParticleExplosion, R_BlobExplosion,
@@ -73,6 +73,7 @@ function CL_ParseBeam( m ) {
 	end[ 2 ] = MSG_ReadCoord();
 
 	// Thunderbolt Joule heating: deposits thermal energy capable of melting steel/stone
+	notifyQuakeMuzzleFlash( start, 0x67e8f9 );
 	const d = getActiveQuakeDestruction();
 	if ( d ) d.applyImpact( { posQ: end, radiusQ: 54, blastEnergyJ: 1.6e5, heatJ: 2.2e6, peakPressurePa: 7.5e5, weaponKind: 'lightning' } );
 
@@ -154,6 +155,7 @@ export function CL_ParseTEnt() {
 			pos[ 1 ] = MSG_ReadCoord();
 			pos[ 2 ] = MSG_ReadCoord();
 			R_RunParticleEffect( pos, vec3_origin, 0, 10 );
+			notifyQuakeMuzzleFlash( pos, 0xffd27a );
 			const d = getActiveQuakeDestruction();
 			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 20, blastEnergyJ: 1.8e4, heatJ: 3.0e4, peakPressurePa: 2.8e5, weaponKind: 'bullet' } );
 			if ( Math.random() * 5 | 0 )
@@ -178,6 +180,7 @@ export function CL_ParseTEnt() {
 			pos[ 1 ] = MSG_ReadCoord();
 			pos[ 2 ] = MSG_ReadCoord();
 			R_RunParticleEffect( pos, vec3_origin, 0, 20 );
+			notifyQuakeMuzzleFlash( pos, 0xffcc66 );
 			const d = getActiveQuakeDestruction();
 			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 24, blastEnergyJ: 3.2e4, heatJ: 5.5e4, peakPressurePa: 4.5e5, weaponKind: 'bullet' } );
 			if ( Math.random() * 5 | 0 )
@@ -202,6 +205,7 @@ export function CL_ParseTEnt() {
 			pos[ 1 ] = MSG_ReadCoord();
 			pos[ 2 ] = MSG_ReadCoord();
 			R_RunParticleEffect( pos, vec3_origin, 0, 20 );
+			notifyQuakeMuzzleFlash( pos, 0xffd27a );
 			const d = getActiveQuakeDestruction();
 			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 24, blastEnergyJ: 2.5e4, heatJ: 4.5e4, peakPressurePa: 3.5e5, weaponKind: 'bullet' } );
 			break;
@@ -213,6 +217,7 @@ export function CL_ParseTEnt() {
 			pos[ 1 ] = MSG_ReadCoord();
 			pos[ 2 ] = MSG_ReadCoord();
 			R_ParticleExplosion( pos );
+			notifyQuakeMuzzleFlash( pos, 0xff9a44 );
 			const d = getActiveQuakeDestruction();
 			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 82, blastEnergyJ: 4.2e5, heatJ: 4.8e6, peakPressurePa: 1.8e6, weaponKind: 'explosion' } );
 			const dl = CL_AllocDlight( 0 );

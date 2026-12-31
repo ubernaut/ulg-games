@@ -246,6 +246,14 @@ export function createQuakePropsManager({ scene, destructionManager }) {
     while (group.children.length > 0) {
       const ch = group.children[0];
       group.remove(ch);
+      ch.traverse?.((node) => {
+        node.geometry?.dispose?.();
+        if (Array.isArray(node.material)) {
+          node.material.forEach((m) => m?.dispose?.());
+        } else {
+          node.material?.dispose?.();
+        }
+      });
     }
     props.length = 0;
   }
@@ -259,12 +267,13 @@ export function createQuakePropsManager({ scene, destructionManager }) {
     // Exact Quake eye-to-feet offset: view_ofs.z (22) - mins.z (-24) = 46 units (+ slight step down onto corridor floor)
     const floorZ = originQ[2] - 48;
 
+    // Flank corridor edges so spawn sightline stays navigable while keeping a fuel drum in blast reach
     const specs = [
-      { kind: 'fuel_drum', fwd: 195, right: -24 },
-      { kind: 'sodium_can', fwd: 205, right: 22 },
-      { kind: 'crate', fwd: 145, right: 28 },
-      { kind: 'fuel_drum', fwd: 245, right: 12 },
-      { kind: 'crate', fwd: 165, right: -28 }
+      { kind: 'fuel_drum', fwd: 190, right: -16 },
+      { kind: 'sodium_can', fwd: 208, right: 44 },
+      { kind: 'crate', fwd: 155, right: 46 },
+      { kind: 'fuel_drum', fwd: 245, right: -42 },
+      { kind: 'crate', fwd: 170, right: -46 }
     ];
     for (const s of specs) {
       const px = originQ[0] + fx * s.fwd + rx * s.right;
@@ -274,6 +283,47 @@ export function createQuakePropsManager({ scene, destructionManager }) {
       addProp(s.kind, [px, py, snapZ + halfH]);
     }
     return props.length;
+  }
+
+  function inspectPropsRay(originQ, dirQ, maxDistQ = 1024) {
+    const dl = Math.hypot(dirQ[0], dirQ[1], dirQ[2]) || 1;
+    const dx = dirQ[0] / dl, dy = dirQ[1] / dl, dz = dirQ[2] / dl;
+    let bestProp = null;
+    let bestT = maxDistQ;
+    for (const p of props) {
+      if (p.detonated) continue;
+      const vx = p.posQ[0] - originQ[0];
+      const vy = p.posQ[1] - originQ[1];
+      const vz = p.posQ[2] - originQ[2];
+      const proj = vx * dx + vy * dy + vz * dz;
+      if (proj < 8 || proj > bestT) continue;
+      const perp2 = (vx * vx + vy * vy + vz * vz) - proj * proj;
+      const rr = p.radiusQ;
+      if (perp2 <= rr * rr) {
+        const t = Math.max(8, proj - Math.sqrt(Math.max(0, rr * rr - perp2)));
+        if (t < bestT) {
+          bestT = t;
+          bestProp = p;
+        }
+      }
+    }
+    if (!bestProp) return null;
+    const info = bank.getMaterialInfo(bestProp.matKey);
+    return {
+      prop: bestProp,
+      texName: bestProp.kind,
+      matKey: bestProp.matKey,
+      formula: info.formula,
+      label: info.label,
+      rho0: info.rho0,
+      yieldSigma: info.yieldSigma,
+      tMelt: info.tMelt,
+      pughRatio: info.pughRatio,
+      integrityPct: Math.max(0, Math.round((bestProp.hp / Math.max(1, bestProp.maxHp)) * 100)),
+      tempK: bestProp.tempK,
+      distM: bestT / 37.5,
+      hitPosQ: [originQ[0] + dx * bestT, originQ[1] + dy * bestT, originQ[2] + dz * bestT]
+    };
   }
 
   function detonateProp(p, isChain = false) {
@@ -361,6 +411,7 @@ export function createQuakePropsManager({ scene, destructionManager }) {
     addProp,
     clearProps,
     spawnShowcasePropsAround,
+    inspectPropsRay,
     damagePropsAt,
     getStats,
     dispose

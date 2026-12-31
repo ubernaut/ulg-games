@@ -5,6 +5,12 @@ import {
   computeStereoEyePoses,
   createUlgWebXrManager
 } from '../../src/shared/ulgWebXr.js';
+import {
+  EYE_UNIFORM_STRIDE,
+  FRAME_UNIFORM_BYTES,
+  FRAME_UNIFORM_EYE_RECT_OFFSET,
+  FRAME_UNIFORM_FLOATS
+} from '../../src/shared/ulgPbrGpuRenderer.js';
 
 test('computeStereoEyePoses separates left and right eyes by exact IPD along camera right axis', () => {
   const poses = computeStereoEyePoses([0, 1.7, 5], [0, 0, -1], [0, 1, 0], DEFAULT_IPD_M);
@@ -89,6 +95,122 @@ test('WebXR manager falls back cleanly to stereo-preview, enforces snap-turn hys
     await xrHmd.exit();
     assert.equal(ended, true);
     assert.equal(xrHmd.getMode(), 'flat');
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+  }
+});
+
+test('FrameUniforms layout constants match WGSL struct & eye_rect offset (P0 #1)', () => {
+  assert.equal(FRAME_UNIFORM_FLOATS, 152);
+  assert.equal(FRAME_UNIFORM_BYTES, 608);
+  assert.equal(FRAME_UNIFORM_EYE_RECT_OFFSET, 148);
+  assert.ok(EYE_UNIFORM_STRIDE >= FRAME_UNIFORM_BYTES && EYE_UNIFORM_STRIDE % 256 === 0);
+});
+
+test('computeStereoEyePoses stays orthogonal & preserves IPD at zenith/nadir (P1 #11)', () => {
+  for (const fwd of [[0, 1, 0], [0, -1, 0]]) {
+    const p = computeStereoEyePoses([0, 2, 0], fwd, [0, 1, 0], DEFAULT_IPD_M);
+    const sep = Math.hypot(
+      p.rightEye[0] - p.leftEye[0],
+      p.rightEye[1] - p.leftEye[1],
+      p.rightEye[2] - p.leftEye[2]
+    );
+    assert.ok(Math.abs(sep - DEFAULT_IPD_M) < 1e-6, `zenith/nadir IPD collapsed: ${sep}`);
+    const dotFR = p.forward[0] * p.right[0] + p.forward[1] * p.right[1] + p.forward[2] * p.right[2];
+    const dotFU = p.forward[0] * p.up[0] + p.forward[1] * p.up[1] + p.forward[2] * p.up[2];
+    assert.ok(Math.abs(dotFR) < 1e-6 && Math.abs(dotFU) < 1e-6, 'basis must stay orthogonal');
+  }
+});
+
+test('WebXR enterImmersiveVr handles concurrent clicks, setup throws & exit mid-request cleanly (P0 #3)', async () => {
+  let reqCount = 0;
+  let endCount = 0;
+  let resolveReq = null;
+  const mockSess = {
+    inputSources: [],
+    addEventListener: () => {},
+    requestReferenceSpace: async () => ({}),
+    end: async () => { endCount += 1; }
+  };
+  const prevNav = globalThis.navigator;
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      ...prevNav,
+      xr: {
+        isSessionSupported: async () => true,
+        requestSession: () => {
+          reqCount += 1;
+          return new Promise((res) => { resolveReq = res; });
+        }
+      }
+    }
+  });
+  try {
+    const xr = createUlgWebXrManager({ mode: 'three-webgl' });
+    const p1 = xr.enterImmersiveVr();
+    const p2 = xr.enterImmersiveVr();
+    // Exit before session resolves — late session must be ended and never installed
+    const ex = xr.exit();
+    resolveReq(mockSess);
+    await Promise.all([p1, p2, ex]);
+    assert.equal(reqCount, 1, 'concurrent enterImmersiveVr must coalesce into one requestSession');
+    assert.equal(endCount, 1, 'session resolved after exit() must be ended cleanly');
+    assert.equal(xr.getMode(), 'flat');
+
+    // Setup failure inside setSession must end the session instead of leaking it
+    let failedEndCount = 0;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        ...prevNav,
+        xr: {
+          isSessionSupported: async () => true,
+          requestSession: async () => ({
+            inputSources: [],
+            addEventListener: () => {},
+            end: async () => { failedEndCount += 1; }
+          })
+        }
+      }
+    });
+    const xrThrow = createUlgWebXrManager({
+      mode: 'three-webgl',
+      renderer: { xr: { enabled: false, setSession: async () => { throw new Error('boom'); } } }
+    });
+    const fallbackMode = await xrThrow.enterImmersiveVr();
+    assert.equal(fallbackMode, 'stereo-preview');
+    assert.equal(failedEndCount, 1, 'failed setup must end leaked session');
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+  }
+});
+
+test('pollInput retains largest-magnitude axis across multiple same-hand sources (P1 #12)', async () => {
+  const prevNav = globalThis.navigator;
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      ...prevNav,
+      xr: {
+        isSessionSupported: async () => true,
+        requestSession: async () => ({
+          inputSources: [
+            { handedness: 'left', gamepad: { axes: [0, 0, 0.85, -0.7], buttons: [] } },
+            { handedness: 'left', gamepad: { axes: [0, 0, 0, 0], buttons: [] } }
+          ],
+          addEventListener: () => {},
+          requestReferenceSpace: async () => ({}),
+          end: async () => {}
+        })
+      }
+    }
+  });
+  try {
+    const xr = createUlgWebXrManager({ mode: 'three-webgl' });
+    await xr.enterImmersiveVr();
+    const pad = xr.pollInput(1 / 60);
+    assert.ok(pad.moveX > 0.7 && pad.moveY > 0.5, 'idle second source must not zero active stick');
   } finally {
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
   }

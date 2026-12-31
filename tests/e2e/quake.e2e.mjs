@@ -68,7 +68,7 @@ test('ULG-Quake loads e1m1 with Gate 1-2 PBR materials, live WebGPU destruction,
   expect(after.crosshairMaterial.rho0).toBeGreaterThan(0);
   await page.screenshot({ path: 'test-results/quake-03-crater-rubble.png' });
 
-  // Verify EM-Spectrum Thermal IR visor + Tactical Flashlight + clean e1m1 -> start map transition
+  // Verify EM-Spectrum Thermal IR visor + Tactical Flashlight + SBS Stereo VR + clean e1m1 -> start map transition
   await page.evaluate(() => {
     window.__ULG_QUAKE__.toggleFlashlight();
     window.__ULG_QUAKE__.setVisor('ir');
@@ -80,7 +80,19 @@ test('ULG-Quake loads e1m1 with Gate 1-2 PBR materials, live WebGPU destruction,
   await page.evaluate(() => {
     window.__ULG_QUAKE__.toggleFlashlight();
     window.__ULG_QUAKE__.setVisor('vis');
+    window.__ULG_QUAKE__.webxr.setStereoPreview(true);
   });
+  await page.waitForTimeout(350);
+  const xrState = await page.evaluate(() => ({
+    mode: window.__ULG_QUAKE__.webxr.getMode(),
+    stereo: window.__ULG_QUAKE__.webxr.isStereoActive(),
+    uncapturedErrors: window.__ULG_QUAKE__.uncapturedErrors
+  }));
+  expect(xrState.mode).toBe('stereo-preview');
+  expect(xrState.stereo).toBe(true);
+  expect(xrState.uncapturedErrors).toEqual([]);
+  await page.screenshot({ path: 'test-results/quake-04b-sbs-stereo.png' });
+  await page.evaluate(() => window.__ULG_QUAKE__.webxr.setStereoPreview(false));
 
   // Verify clean multi-map switch (e1m1 -> start)
   await page.evaluate(() => window.__ULG_QUAKE__.switchMap('start'));

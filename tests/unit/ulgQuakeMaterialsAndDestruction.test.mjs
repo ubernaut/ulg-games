@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   getQuakeMaterialBank,
   getQuakeMaterialDestructionStats,
@@ -179,4 +180,36 @@ test('Quake M14: findFloorZAt grounding, dielectric Thunderbolt arcing & progres
   // Light bullet hits on steel trigger progressive fracture crack decal before breach
   mgr.applyImpact({ posQ: [200, 0, 32], radiusQ: 44, blastEnergyJ: 2e4, heatJ: 2e4, peakPressurePa: 1.8e6, weaponKind: 'bullet' });
   assert.ok(decals.some((d) => d.weaponKind === 'fracture'), 'progressive fracture decal emitted on partial damage');
+});
+
+test('Quake Loop 3: unified XR_SCALE=37.5, AABB findNearestSurface & viewerPosQ decal orientation', () => {
+  const webxrSrc = readFileSync(new URL('../../src/quake/engine/webxr.js', import.meta.url), 'utf8');
+  assert.match(webxrSrc, /export const XR_SCALE\s*=\s*37\.5;/, 'XR_SCALE must match QUAKE_UNITS_PER_METER=37.5');
+
+  const mgr = createQuakeDestructionManager({ worldOriginOffsetQ: [0, 0, 0] });
+  mgr.setWorldBounds([-512, -512, -64], [512, 512, 256]);
+  const decals = [];
+  mgr.setCallbacks({ onDecal: (d) => decals.push(d) });
+  const stub = { setVisibleAt() {} };
+
+  // Wide wall spanning y=[-300..300] at x=100 (centroid at [100,0,64]), plus small box near y=240
+  mgr.registerSurfaceInstance({
+    mesh: stub, instanceId: 0, texName: 'stone1_1',
+    positionsF32: new Float32Array([100, -300, 0, 100, 300, 0, 100, 300, 128, 100, -300, 0, 100, 300, 128, 100, -300, 128])
+  });
+  mgr.registerSurfaceInstance({
+    mesh: stub, instanceId: 0, texName: 'metal1_1',
+    positionsF32: new Float32Array([180, 230, 50, 180, 250, 50, 180, 240, 70])
+  });
+
+  // Point [105, 240, 64] lies 5 units from the wide stone wall AABB, vs 75 units from the metal box
+  const nearest = mgr.findNearestSurface([105, 240, 64], 200);
+  assert.equal(nearest?.texName, 'stone1_1', 'AABB-clamped nearest surface picks wide wall over closer centroid');
+
+  // Viewer standing on +X side gets +X normal; viewer standing on -X side gets -X normal
+  mgr.applyImpact({ posQ: [100, 0, 64], radiusQ: 32, weaponKind: 'bullet', viewerPosQ: [200, 0, 64] });
+  mgr.applyImpact({ posQ: [100, 0, 64], radiusQ: 32, weaponKind: 'bullet', viewerPosQ: [-50, 0, 64] });
+  assert.ok(decals.length >= 2);
+  assert.ok(decals[0].normalQ[0] > 0.5, `expected +X normal toward +X viewer, got ${decals[0].normalQ}`);
+  assert.ok(decals[1].normalQ[0] < -0.5, `expected -X normal toward -X viewer, got ${decals[1].normalQ}`);
 });

@@ -23,7 +23,7 @@ import {
 	R_InitParticles, R_SetParticleExternals, R_ClearParticles,
 	R_DrawParticles as R_DrawParticles_impl
 } from './r_part.js';
-import { isXRActive, getXRRig, XR_SetCamera, XR_SCALE, XR_GetControllerWorldPose } from './webxr.js';
+import { isXRActive, isSbsStereoActive, getXRRig, XR_SetCamera, XR_SCALE, XR_GetControllerWorldPose } from './webxr.js';
 import {
 	cl, cl_visedicts, cl_numvisedicts, cl_dlights, cl_entities,
 	cl_static_entities, cl_temp_entities, cl_lightstyle
@@ -175,6 +175,7 @@ export let glx = 0, gly = 0, glwidth = 0, glheight = 0;
 
 export let scene = null; // THREE.Scene
 export let camera = null; // THREE.PerspectiveCamera
+let _sbsTempCam = null;
 
 //============================================================================
 // Cvars
@@ -1270,16 +1271,72 @@ export function R_RenderView() {
 	// render mirror view
 	R_Mirror();
 
-	// Present the frame via Three.js
+	// Present the frame via Three.js (supports true side-by-side stereo preview with IPD offset)
 	if ( renderer && scene && camera ) {
 
-		renderer.render( scene, camera );
+		if ( isSbsStereoActive() && isXRActive() === false ) {
+
+			if ( ! _sbsTempCam ) {
+
+				_sbsTempCam = new THREE.PerspectiveCamera();
+				_sbsTempCam.matrixAutoUpdate = false;
+
+			}
+			const fullW = renderer.domElement.width || 1280;
+			const fullH = renderer.domElement.height || 720;
+			const halfW = Math.floor( fullW * 0.5 );
+			const cssW = renderer.domElement.clientWidth || window.innerWidth || 1280;
+			const cssH = renderer.domElement.clientHeight || window.innerHeight || 720;
+			const cssHalfW = cssW * 0.5;
+			const halfIpdQ = 0.064 * 0.5 * XR_SCALE; // 1.2 Quake units
+
+			_sbsTempCam.fov = camera.fov;
+			_sbsTempCam.near = camera.near;
+			_sbsTempCam.far = camera.far;
+			_sbsTempCam.aspect = Math.max( 0.25, ( cssHalfW || halfW ) / Math.max( 1, cssH || fullH ) );
+			_sbsTempCam.updateProjectionMatrix();
+
+			const prevAutoClear = renderer.autoClear;
+			renderer.autoClear = false;
+			renderer.setScissorTest( true );
+
+			// Left eye (-halfIpd along vright)
+			_sbsTempCam.matrixWorld.copy( camera.matrixWorld );
+			_sbsTempCam.matrixWorld.elements[ 12 ] -= vright[ 0 ] * halfIpdQ;
+			_sbsTempCam.matrixWorld.elements[ 13 ] -= vright[ 1 ] * halfIpdQ;
+			_sbsTempCam.matrixWorld.elements[ 14 ] -= vright[ 2 ] * halfIpdQ;
+			_sbsTempCam.matrixWorldInverse.copy( _sbsTempCam.matrixWorld ).invert();
+			renderer.setViewport( 0, 0, cssHalfW, cssH );
+			renderer.setScissor( 0, 0, cssHalfW, cssH );
+			renderer.clear();
+			renderer.render( scene, _sbsTempCam );
+
+			// Right eye (+halfIpd along vright)
+			_sbsTempCam.matrixWorld.copy( camera.matrixWorld );
+			_sbsTempCam.matrixWorld.elements[ 12 ] += vright[ 0 ] * halfIpdQ;
+			_sbsTempCam.matrixWorld.elements[ 13 ] += vright[ 1 ] * halfIpdQ;
+			_sbsTempCam.matrixWorld.elements[ 14 ] += vright[ 2 ] * halfIpdQ;
+			_sbsTempCam.matrixWorldInverse.copy( _sbsTempCam.matrixWorld ).invert();
+			renderer.setViewport( cssHalfW, 0, cssW - cssHalfW, cssH );
+			renderer.setScissor( cssHalfW, 0, cssW - cssHalfW, cssH );
+			renderer.clear();
+			renderer.render( scene, _sbsTempCam );
+
+			renderer.setScissorTest( false );
+			renderer.setViewport( 0, 0, cssW, cssH );
+			renderer.autoClear = prevAutoClear;
+
+		} else {
+
+			renderer.render( scene, camera );
+
+		}
 
 	}
 
 	// Draw screen blend overlay AFTER main scene (damage flash, powerups, underwater tint)
-	// Skip in XR mode — the 2D ortho overlay doesn't work with stereo rendering
-	if ( isXRActive() === false ) {
+	// Skip in XR / SBS stereo modes — the 2D ortho overlay doesn't work with stereo rendering
+	if ( isXRActive() === false && isSbsStereoActive() === false ) {
 
 		R_PolyBlend();
 

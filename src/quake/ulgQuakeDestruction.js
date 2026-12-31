@@ -31,15 +31,18 @@ export const QUAKE_VOXEL_SIZE_M = QUAKE_VOXEL_SIZE_U / QUAKE_UNITS_PER_METER; //
 // Shared global registry read synchronously by `world.js`, `pmove.js`, and weapon VFX hooks
 let _activeDestruction = null;
 let _onRocketTrailCb = null;
+let _onMuzzleFlashCb = null;
 let _lastTrailMs = 0;
+let _lastFlashMs = 0;
 export function setActiveQuakeDestruction(mgr) {
   _activeDestruction = mgr;
 }
 export function getActiveQuakeDestruction() {
   return _activeDestruction;
 }
-export function setQuakeVfxCallbacks({ onRocketTrail = null } = {}) {
+export function setQuakeVfxCallbacks({ onRocketTrail = null, onMuzzleFlash = null } = {}) {
   _onRocketTrailCb = onRocketTrail;
+  _onMuzzleFlashCb = onMuzzleFlash;
 }
 export function notifyQuakeRocketTrail(posQ, kind = 0) {
   if (!_onRocketTrailCb || !posQ) return;
@@ -47,6 +50,13 @@ export function notifyQuakeRocketTrail(posQ, kind = 0) {
   if (now - _lastTrailMs < 42) return;
   _lastTrailMs = now;
   _onRocketTrailCb(posQ, kind);
+}
+export function notifyQuakeMuzzleFlash(posQ, colorHex = 0xffbb55) {
+  if (!_onMuzzleFlashCb || !posQ) return;
+  const now = performance.now();
+  if (now - _lastFlashMs < 35) return;
+  _lastFlashMs = now;
+  _onMuzzleFlashCb(posQ, colorHex);
 }
 
 /**
@@ -326,7 +336,8 @@ export function createQuakeDestructionManager({
     heatJ = 6.5e5,
     peakPressurePa = 1.4e6,
     forceCarve = false,
-    weaponKind = 'explosion'
+    weaponKind = 'explosion',
+    viewerPosQ = null
   } = {}) {
     if (!posQ) return { carvedCells: 0, spawnedParticles: 0, peakTempK: 293.15 };
     totalDamageEvents += 1;
@@ -501,7 +512,7 @@ export function createQuakeDestructionManager({
           const dims = [sx, sy, sz].sort((a, b) => a - b);
           // Only stamp cracks on broad solid wall panels so narrow doorway beams never get overhanging spider-webs
           if (surf && !surf.carved && dims[1] >= 48 && dims[2] <= 180 && surf.vertsQ?.length >= 9) {
-            const normalQ = estimateSurfaceNormalQ(surf, originOffsetQ);
+            const normalQ = estimateSurfaceNormalQ(surf, viewerPosQ || originOffsetQ);
             const v0x = surf.vertsQ[0], v0y = surf.vertsQ[1], v0z = surf.vertsQ[2];
             const sd = (cell.posQ[0] - v0x) * normalQ[0] + (cell.posQ[1] - v0y) * normalQ[1] + (cell.posQ[2] - v0z) * normalQ[2];
             if (Math.abs(sd) <= 10) {
@@ -623,8 +634,15 @@ export function createQuakeDestructionManager({
       });
     }
 
+    const normalRefQ = viewerPosQ || originOffsetQ;
+    let impactNormalQ = [0, 0, 1];
+    if (hitSurf && !hitSurf.carved && hitSurf.vertsQ?.length >= 3) {
+      impactNormalQ = estimateSurfaceNormalQ(hitSurf, normalRefQ);
+    }
+    const isRicochet = weaponKind === 'bullet' && hitMatInfo.metallic > 0.5;
+
     if (onDecalCallback && hitSurf && !hitSurf.carved && hitSurf.vertsQ?.length >= 3) {
-      const normalQ = estimateSurfaceNormalQ(hitSurf, originOffsetQ);
+      const normalQ = impactNormalQ;
       const v0x = hitSurf.vertsQ[0], v0y = hitSurf.vertsQ[1], v0z = hitSurf.vertsQ[2];
       const signedDist = (qx - v0x) * normalQ[0] + (qy - v0y) * normalQ[1] + (qz - v0z) * normalQ[2];
       const ds = Math.hypot(hitSurf.centerQ[0] - qx, hitSurf.centerQ[1] - qy, hitSurf.centerQ[2] - qz);
@@ -674,6 +692,8 @@ export function createQuakeDestructionManager({
       try {
         onImpactCallback({
           posQ: [qx, qy, qz],
+          normalQ: impactNormalQ,
+          isRicochet,
           radiusQ: r,
           peakPressurePa: effPressurePa,
           heatDeltaK: weaponKind === 'explosion' ? 650 : 280,
@@ -691,12 +711,17 @@ export function createQuakeDestructionManager({
   function findNearestSurface(qPos, maxDist = 260) {
     let best = null;
     let bestD2 = maxDist * maxDist;
+    const px = qPos[0], py = qPos[1], pz = qPos[2];
     for (let i = 0; i < registeredSurfaces.length; i += 1) {
       const s = registeredSurfaces[i];
       if (s.carved) continue;
-      const dx = s.centerQ[0] - qPos[0];
-      const dy = s.centerQ[1] - qPos[1];
-      const dz = s.centerQ[2] - qPos[2];
+      // Distance to clamped AABB point so large BSP walls match reliably instead of centroid bias
+      const cx = Math.max(s.minQ[0], Math.min(s.maxQ[0], px));
+      const cy = Math.max(s.minQ[1], Math.min(s.maxQ[1], py));
+      const cz = Math.max(s.minQ[2], Math.min(s.maxQ[2], pz));
+      const dx = cx - px;
+      const dy = cy - py;
+      const dz = cz - pz;
       const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 < bestD2) {
         bestD2 = d2;

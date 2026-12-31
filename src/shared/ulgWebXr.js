@@ -12,9 +12,17 @@ export const DEFAULT_IPD_M = 0.064;
 export const DEFAULT_SNAP_TURN_RAD = (30 * Math.PI) / 180;
 export const STICK_DEADZONE = 0.18;
 
-function norm3(v) {
-  const l = Math.hypot(v[0], v[1], v[2]) || 1;
-  return [v[0] / l, v[1] / l, v[2] / l];
+function norm3(v, fallback = [0, 0, -1]) {
+  const x = Number(v?.[0]) || 0;
+  const y = Number(v?.[1]) || 0;
+  const z = Number(v?.[2]) || 0;
+  const l = Math.hypot(x, y, z);
+  if (!Number.isFinite(l) || l < 1e-8) return [...fallback];
+  return [x / l, y / l, z / l];
+}
+
+function dot3(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
 function cross3(a, b) {
@@ -26,8 +34,8 @@ function cross3(a, b) {
 }
 
 function applyDeadzone(val, dz = STICK_DEADZONE) {
-  const n = Number(val) || 0;
-  if (Math.abs(n) < dz) return 0;
+  const n = Number(val);
+  if (!Number.isFinite(n) || Math.abs(n) < dz) return 0;
   const s = Math.sign(n);
   return s * Math.min(1, (Math.abs(n) - dz) / (1 - dz));
 }
@@ -36,15 +44,21 @@ function applyDeadzone(val, dz = STICK_DEADZONE) {
  * Compute left & right stereoscopic eye origins offset by ±half-IPD along the camera right axis.
  */
 export function computeStereoEyePoses(eyePos, forward, up = [0, 1, 0], ipdM = DEFAULT_IPD_M) {
-  const f = norm3(forward || [0, 0, -1]);
-  const u = norm3(up || [0, 1, 0]);
-  const r = norm3(cross3(f, u));
-  const half = Math.max(0.0, Number(ipdM) || 0) * 0.5;
+  const f = norm3(forward, [0, 0, -1]);
+  let uRef = norm3(up, [0, 1, 0]);
+  if (Math.abs(dot3(f, uRef)) > 0.999) {
+    uRef = Math.abs(f[2]) < 0.9 ? [0, 0, -1] : [1, 0, 0];
+  }
+  const r = norm3(cross3(f, uRef), [1, 0, 0]);
+  const uOrtho = norm3(cross3(r, f), [0, 1, 0]);
+  const rawIpd = Number(ipdM);
+  const safeIpd = Number.isFinite(rawIpd) && rawIpd >= 0 ? rawIpd : DEFAULT_IPD_M;
+  const half = safeIpd * 0.5;
   const base = eyePos || [0, 1.6, 0];
   return {
-    ipdM: half * 2,
+    ipdM: safeIpd,
     forward: f,
-    up: u,
+    up: uOrtho,
     right: r,
     leftEye: [base[0] - r[0] * half, base[1] - r[1] * half, base[2] - r[2] * half],
     rightEye: [base[0] + r[0] * half, base[1] + r[1] * half, base[2] + r[2] * half]
@@ -67,6 +81,9 @@ export function createUlgWebXrManager({
   let snapArmed = true;
   let virtualInput = null;
   let buttonEl = null;
+  let sessionEpoch = 0;
+  let enteringPromise = null;
+  let disposed = false;
 
   let support = {
     hasXrApi: false,
@@ -114,63 +131,90 @@ export function createUlgWebXrManager({
   }
 
   async function enterImmersiveVr() {
+    if (disposed) return 'flat';
     if (xrState === 'immersive-vr') return xrState;
+    if (enteringPromise) return enteringPromise;
     const xr = globalThis.navigator?.xr || null;
     if (!xr || typeof xr.requestSession !== 'function') {
       return setStereoPreview(true);
     }
-    try {
-      const supported = await xr.isSessionSupported?.('immersive-vr').catch(() => false);
-      if (!supported) {
-        return setStereoPreview(true);
-      }
-      const nextSession = await xr.requestSession('immersive-vr', {
-        optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking']
-      });
-      session = nextSession;
-      nextSession.addEventListener?.('end', () => {
-        session = null;
-        refSpace = null;
-        gpuBinding = null;
-        xrState = 'flat';
+    const myEpoch = ++sessionEpoch;
+    enteringPromise = (async () => {
+      let nextSession = null;
+      try {
+        // Call requestSession directly inside the user gesture to preserve transient activation
+        nextSession = await xr.requestSession('immersive-vr', {
+          optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking']
+        });
+        if (disposed || myEpoch !== sessionEpoch) {
+          await nextSession?.end?.().catch(() => {});
+          return xrState;
+        }
+        session = nextSession;
+        nextSession.addEventListener?.('end', () => {
+          if (session !== nextSession) return;
+          session = null;
+          refSpace = null;
+          gpuBinding = null;
+          xrState = 'flat';
+          emitState();
+        });
+
+        if (mode === 'three-webgl' && renderer?.xr) {
+          renderer.xr.enabled = true;
+          await renderer.xr.setSession(nextSession);
+        } else if (device && typeof globalThis.XRGPUBinding === 'function') {
+          gpuBinding = new globalThis.XRGPUBinding(nextSession, device);
+          refSpace = await nextSession.requestReferenceSpace('local-floor').catch(() =>
+            nextSession.requestReferenceSpace('local')
+          );
+        } else {
+          refSpace = await nextSession.requestReferenceSpace('local-floor').catch(() =>
+            nextSession.requestReferenceSpace('local')
+          );
+        }
+
+        if (disposed || myEpoch !== sessionEpoch) {
+          session = null;
+          refSpace = null;
+          gpuBinding = null;
+          await nextSession.end?.().catch(() => {});
+          return xrState;
+        }
+
+        xrState = 'immersive-vr';
         emitState();
-      });
-
-      if (mode === 'three-webgl' && renderer?.xr) {
-        renderer.xr.enabled = true;
-        await renderer.xr.setSession(nextSession);
-      } else if (device && typeof globalThis.XRGPUBinding === 'function') {
-        gpuBinding = new globalThis.XRGPUBinding(nextSession, device);
-        refSpace = await nextSession.requestReferenceSpace('local-floor').catch(() =>
-          nextSession.requestReferenceSpace('local')
-        );
-      } else {
-        refSpace = await nextSession.requestReferenceSpace('local-floor').catch(() =>
-          nextSession.requestReferenceSpace('local')
-        );
+        return xrState;
+      } catch {
+        const s = nextSession;
+        if (session === nextSession) {
+          session = null;
+          refSpace = null;
+          gpuBinding = null;
+        }
+        if (s) {
+          await s.end?.().catch(() => {});
+        }
+        if (disposed || myEpoch !== sessionEpoch) return xrState;
+        return setStereoPreview(true);
+      } finally {
+        enteringPromise = null;
       }
-
-      xrState = 'immersive-vr';
-      emitState();
-      return xrState;
-    } catch {
-      session = null;
-      refSpace = null;
-      gpuBinding = null;
-      return setStereoPreview(true);
-    }
+    })();
+    return enteringPromise;
   }
 
   async function exit() {
-    if (session) {
-      try { await session.end(); } catch {}
-      session = null;
-      refSpace = null;
-      gpuBinding = null;
-    }
-    if (xrState !== 'flat') {
-      xrState = 'flat';
-      emitState();
+    sessionEpoch += 1;
+    const s = session;
+    session = null;
+    refSpace = null;
+    gpuBinding = null;
+    const changed = xrState !== 'flat';
+    xrState = 'flat';
+    if (changed) emitState();
+    if (s) {
+      await s.end?.().catch(() => {});
     }
     return xrState;
   }
@@ -213,13 +257,13 @@ export function createUlgWebXrManager({
         const pressed = (i) => Boolean(btns[i]?.pressed || (Number(btns[i]?.value) || 0) > 0.5);
 
         if (handed === 'left') {
-          out.moveX = axX;
-          out.moveY = -axY;
+          if (Math.abs(axX) > Math.abs(out.moveX)) out.moveX = axX;
+          if (Math.abs(-axY) > Math.abs(out.moveY)) out.moveY = -axY;
           out.gripLeft = out.gripLeft || pressed(1);
           out.altFire = out.altFire || pressed(0);
           out.buttonB = out.buttonB || pressed(4) || pressed(5);
         } else {
-          out.turnAxis = axX;
+          if (Math.abs(axX) > Math.abs(out.turnAxis)) out.turnAxis = axX;
           out.gripRight = out.gripRight || pressed(1);
           out.fire = out.fire || pressed(0);
           out.jump = out.jump || pressed(4);
@@ -230,9 +274,9 @@ export function createUlgWebXrManager({
     }
 
     if (virtualInput) {
-      if (typeof virtualInput.moveX === 'number') out.moveX = applyDeadzone(virtualInput.moveX);
-      if (typeof virtualInput.moveY === 'number') out.moveY = applyDeadzone(virtualInput.moveY);
-      if (typeof virtualInput.turnAxis === 'number') out.turnAxis = applyDeadzone(virtualInput.turnAxis);
+      if (Number.isFinite(virtualInput.moveX)) out.moveX = applyDeadzone(virtualInput.moveX);
+      if (Number.isFinite(virtualInput.moveY)) out.moveY = applyDeadzone(virtualInput.moveY);
+      if (Number.isFinite(virtualInput.turnAxis)) out.turnAxis = applyDeadzone(virtualInput.turnAxis);
       if (virtualInput.fire) out.fire = true;
       if (virtualInput.altFire) out.altFire = true;
       if (virtualInput.jump) out.jump = true;
@@ -244,8 +288,9 @@ export function createUlgWebXrManager({
     }
 
     // Comfort snap-turn with edge-triggered hysteresis (arms again below 0.25)
+    const safeSnap = Number.isFinite(Number(snapTurnRad)) ? Number(snapTurnRad) : DEFAULT_SNAP_TURN_RAD;
     if (Math.abs(out.turnAxis) >= 0.65 && snapArmed) {
-      out.snapTurnRad = -Math.sign(out.turnAxis) * snapTurnRad;
+      out.snapTurnRad = -Math.sign(out.turnAxis) * safeSnap;
       snapArmed = false;
     } else if (Math.abs(out.turnAxis) < 0.25) {
       snapArmed = true;
@@ -263,6 +308,7 @@ export function createUlgWebXrManager({
 
   function mountVrButton(parentEl, { className = 'hud-btn', id = 'btn-vr' } = {}) {
     if (typeof document === 'undefined' || !parentEl) return null;
+    buttonEl?.remove?.();
     const btn = document.createElement('button');
     btn.id = id;
     btn.type = 'button';
@@ -274,13 +320,15 @@ export function createUlgWebXrManager({
     return btn;
   }
 
-  // Honor `?xr=stereo` automatically for deterministic preview & videocap runs
-  try {
-    const qs = new URLSearchParams(globalThis.location?.search || '');
-    if (qs.get('xr') === 'stereo') {
-      xrState = 'stereo-preview';
-    }
-  } catch {}
+  // Honor `?xr=stereo` automatically for deterministic preview & videocap runs (skip probe mode)
+  if (mode !== 'probe') {
+    try {
+      const qs = new URLSearchParams(globalThis.location?.search || '');
+      if (qs.get('xr') === 'stereo') {
+        xrState = 'stereo-preview';
+      }
+    } catch {}
+  }
 
   void canvas;
 
@@ -303,6 +351,7 @@ export function createUlgWebXrManager({
     getGpuBinding: () => gpuBinding,
     getReferenceSpace: () => refSpace,
     dispose() {
+      disposed = true;
       void exit();
       buttonEl?.remove?.();
       buttonEl = null;

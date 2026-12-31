@@ -8,10 +8,8 @@ import { renderer } from './vid.js';
 // Constants
 //============================================================================
 
-// Quake units per meter. Tuned so that a 1.7m-tall user maps to ~56 Quake
-// units (the player collision hull height), making enemies, doorways, and
-// hallways feel correctly proportioned in VR.
-export const XR_SCALE = 30;
+// Quake units per meter — unified with QUAKE_UNITS_PER_METER in ulgQuakeMaterials.js (37.5 u/m).
+export const XR_SCALE = 37.5;
 
 //============================================================================
 // Pre-allocated temp objects (Golden Rule #4)
@@ -26,6 +24,7 @@ const _aimForward = new THREE.Vector3();
 //============================================================================
 
 let xrSessionActive = false;
+let sbsStereoActive = false;
 let xrRig = null; // THREE.Group — NOT in scene, positioned at vieworg/XR_SCALE each frame
 let controllerRight = null; // right controller targetRay (pointer) space
 let _scene = null; // scene reference for scale toggling
@@ -46,6 +45,18 @@ export const xrInput = {
 export function isXRActive() {
 
 	return xrSessionActive;
+
+}
+
+export function setSbsStereoActive( active ) {
+
+	sbsStereoActive = Boolean( active );
+
+}
+
+export function isSbsStereoActive() {
+
+	return sbsStereoActive;
 
 }
 
@@ -287,7 +298,8 @@ function _offerSession() {
 	if ( navigator.xr.offerSession == null ) return;
 
 	navigator.xr.offerSession( 'immersive-vr', _sessionInit )
-		.then( _onSessionStarted );
+		.then( _onSessionStarted )
+		.catch( () => {} );
 
 }
 

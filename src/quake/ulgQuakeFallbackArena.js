@@ -144,10 +144,14 @@ export function createFallbackSlipgateArena({
   destructionManager,
   propsManager,
   overlay,
+  getXrManager = null,
   onHudUpdate = null,
   onVisorCycle = null,
   onPakLoaded = null
 }) {
+  let attachedDecals = null;
+  let attachedVfx = null;
+  let attachedProps = propsManager;
   const bank = getQuakeMaterialBank();
   const textures = buildArenaTextures();
 
@@ -433,7 +437,7 @@ export function createFallbackSlipgateArena({
   };
 
   // Showcase reactive props (barrels/sodium/crates)
-  propsManager.group.clear();
+  propsManager.clearProps();
   if (scene.children.indexOf(propsManager.group) < 0) scene.add(propsManager.group);
   propsManager.spawnShowcasePropsAround([0, 0, 32], [1, 0, 0]);
   overlay?.recenterPhysicsWindow([0, 0, 32]);
@@ -603,6 +607,10 @@ export function createFallbackSlipgateArena({
   let raf = 0;
   let lastT = performance.now() / 1000;
   let touchMove = { x: 0, y: 0 };
+  let lastHazardAt = -10;
+  let lastXrFire = false;
+  let lastXrAlt = false;
+  let lastXrJump = false;
 
   const tick = () => {
     const now = performance.now() / 1000;
@@ -614,6 +622,7 @@ export function createFallbackSlipgateArena({
     portalLight.intensity = 26 + Math.sin(now * 4.2) * 5;
 
     let aliveDrones = 0;
+    let droneHit = false;
     for (const d of drones) {
       if (!d.alive) continue;
       aliveDrones += 1;
@@ -622,6 +631,9 @@ export function createFallbackSlipgateArena({
       d.group.position.set(d.posQ[0], d.posQ[1], d.posQ[2]);
       d.group.rotation.z = now * 1.4;
       if (d.flash > 0) d.flash = Math.max(0, d.flash - dt);
+      if (Math.hypot(d.posQ[0] - originQ[0], d.posQ[1] - originQ[1], d.posQ[2] - originQ[2]) < 42) {
+        droneHit = true;
+      }
     }
 
     for (let i = rockets.length - 1; i >= 0; i -= 1) {
@@ -643,13 +655,33 @@ export function createFallbackSlipgateArena({
       }
     }
 
+    const xrMgr = getXrManager?.() || null;
+    const xrIn = xrMgr?.pollInput?.(dt) || null;
+    if (xrIn) {
+      if (xrIn.snapTurnRad !== 0) yaw += xrIn.snapTurnRad;
+      if (xrIn.jump && !lastXrJump && onGround) { playerVz = 270; onGround = false; }
+      if (xrIn.fire && !lastXrFire) fireActiveWeapon();
+      if (xrIn.altFire && !lastXrAlt) fireLightning();
+      lastXrFire = xrIn.fire;
+      lastXrAlt = xrIn.altFire;
+      lastXrJump = xrIn.jump;
+    }
+
     const fwd = getForward();
     const fLen = Math.hypot(fwd[0], fwd[1]) || 1;
     const fx = fwd[0] / fLen, fy = fwd[1] / fLen;
     const rx = fy, ry = -fx;
     const inWater = originQ[0] > 40 && originQ[0] < 200 && originQ[1] < -88 && originQ[1] > -200 && originQ[2] < 48;
+    const inLava = originQ[0] > 40 && originQ[0] < 200 && originQ[1] > 88 && originQ[1] < 200 && originQ[2] < 48;
+    if ((inLava || droneHit) && now - lastHazardAt > 0.65) {
+      lastHazardAt = now;
+      const dmg = inLava ? 12 : 8;
+      if (armor > 0) armor = Math.max(0, armor - Math.ceil(dmg * 0.5));
+      health = Math.max(10, health - dmg);
+    }
     const spd = (inWater ? 150 : 250) * dt;
-    let mx = touchMove.x, my = touchMove.y;
+    let mx = touchMove.x + (xrIn?.moveX || 0);
+    let my = touchMove.y + (xrIn?.moveY || 0);
     if (keys.has('KeyW') || keys.has('ArrowUp')) my += 1;
     if (keys.has('KeyS') || keys.has('ArrowDown')) my -= 1;
     if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
@@ -657,10 +689,12 @@ export function createFallbackSlipgateArena({
     const candX = Math.max(-200, Math.min(545, originQ[0] + (fx * my + rx * mx) * spd));
     const candY = Math.max(-230, Math.min(230, originQ[1] + (fy * my + ry * mx) * spd));
 
-    // Real collision against intact bulkhead window/bricks (walk straight through blasted breaches!)
+    // Real collision against intact bulkhead window, lintel & flanking brick columns
     const hitGlass = !glassPane.broken && Math.abs(candX - 240) < 22 && Math.abs(candY) < 60 && originQ[2] < 108;
     const hitLintel = !lintel.broken && Math.abs(candX - 240) < 24 && Math.abs(candY) < 68 && originQ[2] > 116;
-    if (!hitGlass && !hitLintel) {
+    const hitLeftBrick = brickCols[0].some((b) => !b.broken && Math.abs(candX - 240) < 26 && Math.abs(candY - b.y) < 72 && Math.abs(originQ[2] - b.z) < 42);
+    const hitRightBrick = brickCols[1].some((b) => !b.broken && Math.abs(candX - 240) < 26 && Math.abs(candY - b.y) < 72 && Math.abs(originQ[2] - b.z) < 42);
+    if (!hitGlass && !hitLintel && !hitLeftBrick && !hitRightBrick) {
       originQ[0] = candX;
       originQ[1] = candY;
     }
@@ -698,8 +732,53 @@ export function createFallbackSlipgateArena({
     const elDrones = document.getElementById('fb-drones');
     if (elDrones) elDrones.textContent = String(aliveDrones);
 
-    renderer.render(scene, camera);
-    const probes = overlay?.updateAndRender({ dtS: dt, vieworgQ: originQ, vpnQ: fwd, vupQ: getUp(), fovYDeg: camera.fov, entityProbesQ: [originQ], clipBottomHud: true });
+    const stereoActive = Boolean(xrMgr?.isStereoActive?.());
+    if (stereoActive) {
+      const cssW = renderer.domElement.clientWidth || window.innerWidth || 1280;
+      const cssH = renderer.domElement.clientHeight || window.innerHeight || 720;
+      const cssHalfW = cssW * 0.5;
+      const prevAspect = camera.aspect;
+      const prevAutoClear = renderer.autoClear;
+      const halfIpdQ = 0.064 * 0.5 * 37.5; // 1.2 Quake units
+      camera.aspect = Math.max(0.25, cssHalfW / Math.max(1, cssH));
+      camera.updateProjectionMatrix();
+      renderer.autoClear = false;
+      renderer.setScissorTest(true);
+
+      camera.position.set(originQ[0] - rx * halfIpdQ, originQ[1] - ry * halfIpdQ, originQ[2]);
+      camera.lookAt(originQ[0] - rx * halfIpdQ + fwd[0] * 100, originQ[1] - ry * halfIpdQ + fwd[1] * 100, originQ[2] + fwd[2] * 100);
+      renderer.setViewport(0, 0, cssHalfW, cssH);
+      renderer.setScissor(0, 0, cssHalfW, cssH);
+      renderer.clear();
+      renderer.render(scene, camera);
+
+      camera.position.set(originQ[0] + rx * halfIpdQ, originQ[1] + ry * halfIpdQ, originQ[2]);
+      camera.lookAt(originQ[0] + rx * halfIpdQ + fwd[0] * 100, originQ[1] + ry * halfIpdQ + fwd[1] * 100, originQ[2] + fwd[2] * 100);
+      renderer.setViewport(cssHalfW, 0, cssW - cssHalfW, cssH);
+      renderer.setScissor(cssHalfW, 0, cssW - cssHalfW, cssH);
+      renderer.clear();
+      renderer.render(scene, camera);
+
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, cssW, cssH);
+      renderer.autoClear = prevAutoClear;
+      camera.aspect = prevAspect;
+      camera.updateProjectionMatrix();
+      camera.position.set(originQ[0], originQ[1], originQ[2]);
+      camera.lookAt(originQ[0] + fwd[0] * 100, originQ[1] + fwd[1] * 100, originQ[2] + fwd[2] * 100);
+    } else {
+      renderer.render(scene, camera);
+    }
+    const probes = overlay?.updateAndRender({
+      dtS: dt,
+      vieworgQ: originQ,
+      vpnQ: fwd,
+      vupQ: getUp(),
+      fovYDeg: camera.fov,
+      entityProbesQ: [originQ],
+      clipBottomHud: true,
+      stereoActive
+    });
     onHudUpdate?.({ dt, originQ, fwd, probes });
     raf = requestAnimationFrame(tick);
   };
@@ -711,6 +790,11 @@ export function createFallbackSlipgateArena({
     renderer,
     originQ,
     getForward,
+    attachManagers: ({ decalsManager, vfxManager, propsManager: pm }) => {
+      attachedDecals = decalsManager || attachedDecals;
+      attachedVfx = vfxManager || attachedVfx;
+      attachedProps = pm || attachedProps;
+    },
     setWeapon,
     fireBlast,
     fireLightning,
@@ -733,6 +817,9 @@ export function createFallbackSlipgateArena({
       lockHint.remove();
       crosshair.remove();
       statusBar.remove();
+      attachedVfx?.dispose?.();
+      attachedDecals?.dispose?.();
+      attachedProps?.dispose?.();
       rocketGeo.dispose();
       rocketMat.dispose();
       droneChassisGeo.dispose();

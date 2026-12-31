@@ -22,7 +22,7 @@ Do not fill this file speculatively.
 
 ## Current state (WebXR)
 
-Shared `src/shared/ulgWebXr.js` (`probeSupport()`, `enterImmersiveVr()` with `local-floor` + `XRGPUBinding` + `stereo-preview` SBS fallback, `computeStereoEyePoses`, 6DoF input polling with deadzone `0.18` & `30°` snap-turn hysteresis, `injectVirtualInput()`, `mountVrButton()`) and true multi-eye `renderStereoFrame()` in `src/shared/ulgPbrGpuRenderer.js` (2-slot `EYE_UNIFORM_STRIDE = 768` B dynamic-offset `frameBuf`, `eye_rect` clamp, single shared shadow pass on left eye, monotonic LWIR Ironbow false-color IR curve) are LIVE. Hub (`src/hub/hub.js`) probes WebXR and exposes `window.__ULG_HUB__.webxr`. Per-game integration rolls out across Loops 3–6.
+Shared `src/shared/ulgWebXr.js` (epoch-guarded `enterImmersiveVr()` preserving user activation, `stereo-preview` SBS fallback, orthogonal zenith/nadir `computeStereoEyePoses`, largest-axis multi-source `pollInput()` with deadzone `0.18` & `30°` snap-turn hysteresis, `injectVirtualInput()`, `mountVrButton()`) and true multi-eye `renderStereoFrame()` in `src/shared/ulgPbrGpuRenderer.js` (`FRAME_UNIFORM_BYTES = 608`, `eye_rect` at offset `148`, 2-slot `EYE_UNIFORM_STRIDE = 768` B dynamic offsets, viewport clamping + `disposed` guard, shared midpoint `shadowCenter`, continuous C0 `ulg_lwir_ironbow`, narrow `ulg_is_ir_visor`) are LIVE. Hub probes WebXR cleanly (`xr.dispose()`). **ULG-Quake (full `pak0.pak` + Slipgate Arena fallback)** now renders synchronized side-by-side stereo Three.js + WebGPU overlay (`XR_SCALE = 37.5`). Craft, Fortress, and Road Rash integrate across Loops 4–6.
 
 ## Target state (WebXR)
 

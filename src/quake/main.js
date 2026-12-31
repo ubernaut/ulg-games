@@ -37,6 +37,9 @@ import { createQuakePropsManager } from './ulgQuakeProps.js';
 import { createQuakeDecalManager } from './ulgQuakeDecals.js';
 import { createQuakeVfxManager } from './ulgQuakeVfx.js';
 import { createFallbackSlipgateArena } from './ulgQuakeFallbackArena.js';
+import { createUlgWebXrManager } from '../shared/ulgWebXr.js';
+import { isXRActive, setSbsStereoActive } from './engine/webxr.js';
+import { YAW } from './engine/quakedef.js';
 
 const parms = {
   basedir: '.',
@@ -47,7 +50,7 @@ const parms = {
 const VISOR_ORDER = ['vis', 'ir', 'uv', 'xray', 'radio'];
 const VISOR_CSS = {
   vis: 'none',
-  ir: 'grayscale(0.9) contrast(1.34) brightness(0.68) sepia(0.35) hue-rotate(185deg) saturate(2.25)',
+  ir: 'grayscale(1) contrast(1.48) brightness(0.62) sepia(0.55) hue-rotate(192deg) saturate(2.6)',
   uv: 'contrast(1.35) saturate(1.9) hue-rotate(175deg) brightness(0.95)',
   xray: 'grayscale(1) contrast(1.65) invert(0.85) brightness(0.9)',
   radio: 'sepia(0.8) hue-rotate(155deg) saturate(2.1) contrast(1.25)'
@@ -110,6 +113,7 @@ async function main() {
     flashlightOn: false,
     fps: 0,
     frames: 0,
+    webxr: null,
     triggerTestBlast: null,
     triggerLightningArc: null,
     spawnProps: null,
@@ -120,6 +124,15 @@ async function main() {
     resetTerrain: null
   };
   window.__ULG_QUAKE__ = state;
+  const hudEl = document.getElementById('ulg-hud');
+  const scanBarEl = document.getElementById('mat-scanner');
+  if (hudEl) hudEl.style.visibility = 'hidden';
+  if (scanBarEl) scanBarEl.style.visibility = 'hidden';
+  const revealHud = () => {
+    if (loadingOverlay && loadingOverlay.parentNode) loadingOverlay.remove();
+    if (hudEl) hudEl.style.visibility = 'visible';
+    if (scanBarEl) scanBarEl.style.visibility = 'visible';
+  };
 
   try {
     const destruction = createQuakeDestructionManager({
@@ -252,7 +265,9 @@ async function main() {
     });
 
     const updateHudReadout = (inLevel, originQ, dirQ) => {
-      const hit = inLevel ? destruction.inspectRay(originQ, dirQ, 1400) : null;
+      const worldHit = inLevel ? destruction.inspectRay(originQ, dirQ, 1400) : null;
+      const propHit = inLevel ? propsManager?.inspectPropsRay?.(originQ, dirQ, 1400) : null;
+      const hit = propHit && (!worldHit || propHit.distM <= worldHit.distM) ? propHit : worldHit;
       const dStats = destruction.getStats();
       const pTel = overlay?.getTelemetry?.() || null;
       const prStats = propsManager?.getStats?.() || null;
@@ -301,14 +316,42 @@ async function main() {
       }
     };
 
+    const xrSlot = document.getElementById('xr-btn-slot');
+    const wireXrManager = async (targetRenderer) => {
+      const mgr = createUlgWebXrManager({
+        mode: 'three-webgl',
+        renderer: targetRenderer,
+        onSessionChange: () => {
+          setSbsStereoActive(mgr.isStereoActive() && !isXRActive());
+        }
+      });
+      await mgr.probeSupport();
+      setSbsStereoActive(mgr.isStereoActive() && !isXRActive());
+      if (xrSlot) mgr.mountVrButton(xrSlot);
+      state.webxr = {
+        getMode: () => mgr.getMode(),
+        isStereoActive: () => mgr.isStereoActive(),
+        setStereoPreview: (v) => {
+          const m = mgr.setStereoPreview(v);
+          setSbsStereoActive(mgr.isStereoActive() && !isXRActive());
+          return m;
+        },
+        toggleVr: () => mgr.toggleVr(),
+        injectVirtualInput: (p) => mgr.injectVirtualInput(p),
+        getSupport: () => mgr.getSupport()
+      };
+      return mgr;
+    };
+
     if (!pak0) {
       // Standalone Gothic-Industrial Slipgate fallback arena (used on GH Pages or ?fallback=1)
       state.fallbackMode = true;
       state.mapName = 'slipgate-arena';
-      if (loadingOverlay) loadingOverlay.remove();
       propsManager = createQuakePropsManager({ scene: null, destructionManager: destruction });
       let decalsManager = null;
       let vfxManager = null;
+      let xrManager = null;
+      let hudRevealed = false;
       destruction.setCallbacks({
         onCarved(occGrid) { overlay?.physics?.uploadSolidOccupancy(occGrid); },
         onSpawnDebris({ matKey, positions, velocities, tempK, radiusM }) {
@@ -317,7 +360,7 @@ async function main() {
         onBlastFluid(payload) {
           overlay?.physics?.injectBlastAndThermal({ ...payload, impulseScale: 0.00025 });
         },
-        onImpact({ posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind, liquidReaction }) {
+        onImpact({ posQ, normalQ, isRicochet, radiusQ, peakPressurePa, heatDeltaK, weaponKind, liquidReaction }) {
           propsManager?.damagePropsAt(posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind);
           if (liquidReaction === 'steam') {
             for (let i = 0; i < 4; i += 1) vfxManager?.spawnSmokePuff(posQ, 44, 0xdbeafe, 0.56, 42);
@@ -326,8 +369,11 @@ async function main() {
           }
           if (weaponKind === 'explosion' || weaponKind === 'lightning') {
             vfxManager?.spawnExplosionVfx(posQ, radiusQ, weaponKind);
+            vfxManager?.spawnMuzzleFlash(posQ, weaponKind === 'lightning' ? 0x67e8f9 : 0xff9a44, 34);
+          } else if (isRicochet) {
+            vfxManager?.spawnRicochetSparks(posQ, normalQ || [0, 0, 1], 0xffd27a, 8);
           } else {
-            vfxManager?.spawnSparkBurst(posQ, [0, 0, 1], 0xffcc66, 4);
+            vfxManager?.spawnSparkBurst(posQ, normalQ || [0, 0, 1], 0xffcc66, 4);
           }
         },
         onDecal(payload) {
@@ -340,6 +386,7 @@ async function main() {
         destructionManager: destruction,
         propsManager,
         overlay,
+        getXrManager: () => xrManager,
         onVisorCycle: cycleVisor,
         onPakLoaded: async (filename, buf) => {
           // Cache user-dropped pak0.pak in memory & reload straight into full Quake!
@@ -352,6 +399,10 @@ async function main() {
           window.location.search = '?map=e1m1';
         },
         onHudUpdate: ({ dt, originQ, fwd }) => {
+          if (!hudRevealed) {
+            hudRevealed = true;
+            revealHud();
+          }
           decalsManager?.update(dt);
           vfxManager?.update(dt);
           if (flashlightSpot) {
@@ -371,8 +422,10 @@ async function main() {
       });
       decalsManager = createQuakeDecalManager(arena.scene);
       vfxManager = createQuakeVfxManager(arena.scene);
+      arena.attachManagers?.({ decalsManager, vfxManager, propsManager });
       attachFlashlight(arena.scene);
       activeWebGlCanvas = arena.renderer.domElement;
+      xrManager = await wireXrManager(arena.renderer);
       state.triggerTestBlast = arena.fireBlast;
       state.triggerLightningArc = arena.fireLightning;
       state.spawnProps = () => propsManager.spawnShowcasePropsAround(arena.originQ, arena.getForward());
@@ -425,6 +478,12 @@ async function main() {
     propsManager = createQuakePropsManager({ scene, destructionManager: destruction });
     const decalsManager = createQuakeDecalManager(scene);
     const vfxManager = createQuakeVfxManager(scene);
+    const xrManager = await wireXrManager(renderer);
+    const detonatedExploboxes = new Set();
+    let lastXrFire = false;
+    let lastXrAlt = false;
+    let lastXrVisor = false;
+
     setQuakeVfxCallbacks({
       onRocketTrail(posQ, kind) {
         vfxManager.spawnSmokePuff(posQ, kind === 0 ? 30 : 20, kind === 0 ? 0xa8a29e : 0x78716c, kind === 0 ? 0.44 : 0.32, 18);
@@ -438,6 +497,9 @@ async function main() {
             impulseScale: 0.00005
           });
         }
+      },
+      onMuzzleFlash(posQ, colorHex) {
+        vfxManager.spawnMuzzleFlash(posQ, colorHex, 32);
       }
     });
     destruction.setCallbacks({
@@ -456,18 +518,21 @@ async function main() {
       onBlastFluid(payload) {
         overlay?.physics?.injectBlastAndThermal({ ...payload, impulseScale: 0.00025 });
       },
-      onImpact({ posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind, liquidReaction }) {
+      onImpact({ posQ, normalQ, isRicochet, radiusQ, peakPressurePa, heatDeltaK, weaponKind, liquidReaction }) {
         propsManager?.damagePropsAt(posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind);
         if (weaponKind === 'explosion' && Array.isArray(sv?.edicts)) {
           for (let i = 2; i < sv.edicts.length; i += 1) {
+            if (detonatedExploboxes.has(i)) continue;
             const e = sv.edicts[i];
             if (!e?.v?.origin || e.free) continue;
+            if (typeof e.v.health === 'number' && e.v.health <= 0) continue;
             const clsName = String(PR_GetString?.(e.v.classname) || '');
             if (!clsName.includes('explobox')) continue;
             const dx = e.v.origin[0] - posQ[0];
             const dy = e.v.origin[1] - posQ[1];
             const dz = e.v.origin[2] - posQ[2];
             if (Math.hypot(dx, dy, dz) <= 96) {
+              detonatedExploboxes.add(i);
               const bPos = [e.v.origin[0], e.v.origin[1], e.v.origin[2] + 16];
               destruction.recordPropExplosion();
               overlay?.physics?.injectBlastAndThermal({
@@ -488,6 +553,7 @@ async function main() {
                 damageInit: 0.7
               });
               vfxManager.spawnExplosionVfx(bPos, 112, 'explosion');
+              vfxManager.spawnMuzzleFlash(bPos, 0xff9a44, 42);
             }
           }
         }
@@ -498,8 +564,11 @@ async function main() {
         }
         if (weaponKind === 'explosion' || weaponKind === 'lightning') {
           vfxManager.spawnExplosionVfx(posQ, radiusQ, weaponKind);
+          vfxManager.spawnMuzzleFlash(posQ, weaponKind === 'lightning' ? 0x67e8f9 : 0xffaa44, 38);
+        } else if (isRicochet) {
+          vfxManager.spawnRicochetSparks(posQ, normalQ || [0, 0, 1], 0xffd27a, 8);
         } else {
-          vfxManager.spawnSparkBurst(posQ, [0, 0, 1], 0xffcc66, 4);
+          vfxManager.spawnSparkBurst(posQ, normalQ || [0, 0, 1], 0xffcc66, 4);
         }
       },
       onDecal(payload) {
@@ -520,13 +589,18 @@ async function main() {
     }
     Cbuf_AddText(`map ${requestedMap}\n`);
 
-    if (loadingOverlay) loadingOverlay.remove();
+    const pickTargetHit = (maxDistQ = 520) => {
+      const worldHit = destruction.inspectRay(r_origin, vpn, maxDistQ);
+      const propHit = propsManager.inspectPropsRay(r_origin, vpn, maxDistQ);
+      return propHit && (!worldHit || propHit.distM <= worldHit.distM) ? propHit : worldHit;
+    };
 
     const triggerTestBlast = () => {
-      const hit = destruction.inspectRay(r_origin, vpn, 520);
+      const hit = pickTargetHit(520);
       const posQ = hit
         ? hit.hitPosQ
         : [r_origin[0] + vpn[0] * 140, r_origin[1] + vpn[1] * 140, r_origin[2] + vpn[2] * 140];
+      vfxManager.spawnMuzzleFlash([r_origin[0] + vpn[0] * 26, r_origin[1] + vpn[1] * 26, r_origin[2] + vpn[2] * 26], 0xffaa44, 34);
       return {
         posQ,
         ...destruction.applyImpact({
@@ -536,16 +610,18 @@ async function main() {
           heatJ: 4.8e6,
           peakPressurePa: 2.2e6,
           forceCarve: true,
-          weaponKind: 'explosion'
+          weaponKind: 'explosion',
+          viewerPosQ: r_origin
         })
       };
     };
 
     const triggerLightningArc = () => {
-      const hit = destruction.inspectRay(r_origin, vpn, 520);
+      const hit = pickTargetHit(520);
       const posQ = hit
         ? hit.hitPosQ
         : [r_origin[0] + vpn[0] * 150, r_origin[1] + vpn[1] * 150, r_origin[2] + vpn[2] * 150];
+      vfxManager.spawnMuzzleFlash([r_origin[0] + vpn[0] * 26, r_origin[1] + vpn[1] * 26, r_origin[2] + vpn[2] * 26], 0x67e8f9, 32);
       return {
         posQ,
         ...destruction.applyImpact({
@@ -554,7 +630,8 @@ async function main() {
           blastEnergyJ: 2.0e5,
           heatJ: 2.8e6,
           peakPressurePa: 1.0e6,
-          weaponKind: 'lightning'
+          weaponKind: 'lightning',
+          viewerPosQ: r_origin
         })
       };
     };
@@ -562,6 +639,7 @@ async function main() {
     const spawnProps = () => propsManager.spawnShowcasePropsAround(r_origin, vpn);
     const giveArsenal = () => Cbuf_AddText('impulse 9\n');
     const resetTerrain = () => {
+      detonatedExploboxes.clear();
       destruction.restoreTerrain();
       decalsManager.clear();
       vfxManager.clear();
@@ -579,6 +657,7 @@ async function main() {
     const switchMap = (m) => {
       state.mapName = m;
       centeredForMap = false;
+      detonatedExploboxes.clear();
       propsManager.clearProps();
       decalsManager.clear();
       vfxManager.clear();
@@ -668,9 +747,23 @@ async function main() {
       }
 
       const inLevel = Boolean(cl && cl.worldmodel && sv && sv.active);
+      if (inLevel) {
+        const xrIn = xrManager.pollInput(dt);
+        if (xrIn.snapTurnRad !== 0 && cl?.viewangles) {
+          cl.viewangles[YAW] += (xrIn.snapTurnRad * 180) / Math.PI;
+        }
+        if (xrIn.fire && !lastXrFire) triggerTestBlast();
+        if (xrIn.altFire && !lastXrAlt) triggerLightningArc();
+        if (xrIn.buttonB && !lastXrVisor) cycleVisor();
+        lastXrFire = xrIn.fire;
+        lastXrAlt = xrIn.altFire;
+        lastXrVisor = xrIn.buttonB;
+      }
+
       if (inLevel && !centeredForMap && state.frames >= 4 && destruction.getStats().registeredSurfaces > 0) {
         centeredForMap = true;
         overlay?.recenterPhysicsWindow(r_origin);
+        revealHud();
         state.ready = true;
       } else if (inLevel && centeredForMap && overlay) {
         const off = destruction.originOffsetQ;
@@ -703,7 +796,8 @@ async function main() {
           vupQ: vup,
           fovYDeg: camera?.fov || 60,
           entityProbesQ: probesQ,
-          clipBottomHud: true
+          clipBottomHud: true,
+          stereoActive: xrManager.isStereoActive()
         });
         // Apply gentle clamped shockwave knockback to player & nearby monsters
         if (probes && newtime - lastKnockbackAt > 0.25) {

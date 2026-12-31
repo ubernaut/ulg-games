@@ -173,7 +173,7 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
       anchorWorld[0] = playerWorldPos[0];
       anchorWorld[1] = playerWorldPos[1];
       anchorWorld[2] = playerWorldPos[2];
-      physics.clearParticles();
+      physics.clearParticles({ preserveTelemetry: true });
       physics.uploadSolidOccupancy(occGrid);
     }
 

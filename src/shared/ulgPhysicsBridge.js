@@ -679,30 +679,33 @@ export function createUlgGamePhysicsWorld(device, {
   const emptyMpmTel = { activeCount: 0, moltenCount: 0, fracturedCount: 0, totalMassKg: 0, moltenMassKg: 0, maxTempK: ambientTempK, maxDamage: 0, kineticEnergyJ: 0 };
   const emptyFvmTel = { totalMassKg: 0, totalEnergyJ: 0, meanPressurePa: 101325, maxPressurePa: 101325, meanTempK: ambientTempK, maxTempK: ambientTempK, meanPhaseFrac: 1, totalSpecies2Kg: 0, liquidCellCount: 0, maxWaveSpeedMs: 343 };
 
-  function clearParticles() {
+  function clearParticles({ preserveTelemetry = false } = {}) {
     if (disposed) return;
-    resetEpoch += 1;
     ringCursor = 0;
-    totalSpawned = 0;
-    pendingBlasts.length = 0;
-    curBlast = null;
-    totalBlastsInjected = 0;
-    forceNextFvmRead = false;
-    peakFvmTempK = ambientTempK;
-    peakFvmPressurePa = 101325.0;
-    lastMpmTel = { ...emptyMpmTel };
-    lastFvmTel = { ...emptyFvmTel };
-    lastChemTel = chemOp
-      ? { ...lastChemTel, reactedMassKg: 0, heatReleasedJ: 0, gasEvolvedKg: 0, combustionPowerW: 0 }
-      : { ruleCount: 0, reactedMassKg: 0, heatReleasedJ: 0, gasEvolvedKg: 0, combustionPowerW: 0 };
-    lastFluidProbes = Array.from({ length: MAX_FLUID_PROBES }, () => ({
-      pressurePa: 101325.0,
-      tempK: ambientTempK,
-      vel: [0, 0, 0],
-      smoke: 0,
-      openFrac: 1.0,
-      overpressurePa: 0
-    }));
+    if (!preserveTelemetry) {
+      resetEpoch += 1;
+      totalSpawned = 0;
+      pendingBlasts.length = 0;
+      curBlast = null;
+      totalBlastsInjected = 0;
+      forceNextFvmRead = false;
+      peakFvmTempK = ambientTempK;
+      peakFvmPressurePa = 101325.0;
+      lastMpmTel = { ...emptyMpmTel };
+      lastFvmTel = { ...emptyFvmTel };
+      lastChemTel = chemOp
+        ? { ...lastChemTel, reactedMassKg: 0, heatReleasedJ: 0, gasEvolvedKg: 0, combustionPowerW: 0 }
+        : { ruleCount: 0, reactedMassKg: 0, heatReleasedJ: 0, gasEvolvedKg: 0, combustionPowerW: 0 };
+      try { chemOp?.resetStats?.(); } catch {}
+      lastFluidProbes = Array.from({ length: MAX_FLUID_PROBES }, () => ({
+        pressurePa: 101325.0,
+        tempK: ambientTempK,
+        vel: [0, 0, 0],
+        smoke: 0,
+        openFrac: 1.0,
+        overpressurePa: 0
+      }));
+    }
     const zeros = new Float32Array(Math.min(mpmCapacity, 4096) * UNIFIED_MPM_PARTICLE_FLOATS);
     for (let off = 0; off < mpmCapacity; off += 4096) {
       const cnt = Math.min(4096, mpmCapacity - off);
@@ -827,8 +830,10 @@ export function createUlgGamePhysicsWorld(device, {
                 overpressurePa: f[o + 7]
               };
             }
-          } catch (err) { lastError = String(err?.message || err); }
-          finally { probeReadPending = false; }
+          } catch (err) {
+            try { if (probeReadBuf.mapState === 'mapped') probeReadBuf.unmap(); } catch {}
+            lastError = String(err?.message || err);
+          } finally { probeReadPending = false; }
           return lastFluidProbes;
         };
       }

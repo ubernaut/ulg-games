@@ -26,7 +26,9 @@ export async function initUlgWebGpu({
   device.lost?.then((info) => {
     lostState.lost = true;
     lostState.info = info;
-    console.warn(`[${label}] WebGPU device lost:`, info?.reason, info?.message);
+    if (info?.reason !== 'destroyed') {
+      console.warn(`[${label}] WebGPU device lost:`, info?.reason, info?.message);
+    }
   });
 
   const uncapturedErrors = [];

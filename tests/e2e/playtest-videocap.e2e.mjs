@@ -51,13 +51,19 @@ test('Videocap playtest: ULG-Quake interactive corridor run, blast, lightning & 
   await page.waitForTimeout(700);
   await page.keyboard.press('KeyV'); // switch to IR visor
   await page.waitForTimeout(900);
-  await page.evaluate(() => window.__ULG_QUAKE__.setVisor('vis'));
-  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    window.__ULG_QUAKE__.setVisor('vis');
+    window.__ULG_QUAKE__.webxr.setStereoPreview(true);
+  });
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => window.__ULG_QUAKE__.webxr.setStereoPreview(false));
+  await page.waitForTimeout(300);
 
   const info = await page.evaluate(() => ({
     frames: window.__ULG_QUAKE__.frames,
     uncapturedErrors: window.__ULG_QUAKE__.uncapturedErrors,
-    carved: window.__ULG_QUAKE__.destructionStats?.carvedCellCount || 0
+    carved: window.__ULG_QUAKE__.destructionStats?.carvedCellCount || 0,
+    detonated: window.__ULG_QUAKE__.propsStats?.detonatedProps || 0
   }));
   await saveFinalVideo(page, context, 'quake-loop.webm');
 

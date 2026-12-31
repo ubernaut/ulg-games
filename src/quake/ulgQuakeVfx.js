@@ -83,9 +83,63 @@ export function createQuakeVfxManager(scene) {
   const tex = buildVfxTextures();
   const MAX_PARTICLES = 128;
   const active = []; // { sprite, mat, vx, vy, vz, age, maxAge, startScale, endScale, startOpacity, gravity, drag }
+  const muzzleLight = new THREE.PointLight(0xffb84d, 0, 240, 0.55);
+  muzzleLight.name = 'ulg_quake_muzzle_flash';
+  group.add(muzzleLight);
+  let muzzleLightAge = 1;
+  let muzzleLightMax = 0.12;
+  let muzzleLightPeak = 32;
   let spawnedTotal = 0;
 
-  function spawnSprite({ texMap, posQ, velQ, scale0, scale1, lifeS, colorHex = 0xffffff, opacity = 0.9, additive = false, gravity = 0, drag = 1.2 }) {
+  function spawnMuzzleFlash(posQ, colorHex = 0xffbb55, peakIntensity = 36) {
+    if (!posQ) return;
+    muzzleLight.color.setHex(colorHex);
+    muzzleLight.position.set(posQ[0], posQ[1], posQ[2]);
+    muzzleLightPeak = peakIntensity;
+    muzzleLight.intensity = peakIntensity;
+    muzzleLightAge = 0;
+    muzzleLightMax = 0.11;
+    spawnSprite({
+      texMap: tex.spark,
+      posQ,
+      velQ: [0, 0, 0],
+      scale0: 26,
+      scale1: 10,
+      lifeS: 0.08,
+      colorHex,
+      opacity: 0.92,
+      additive: true,
+      drag: 0
+    });
+  }
+
+  function spawnRicochetSparks(posQ, normalQ = [0, 0, 1], colorHex = 0xffd27a, count = 8) {
+    if (!posQ) return;
+    const nl = Math.hypot(normalQ[0], normalQ[1], normalQ[2]) || 1;
+    const nx = normalQ[0] / nl, ny = normalQ[1] / nl, nz = normalQ[2] / nl;
+    for (let i = 0; i < count; i += 1) {
+      const spd = 150 + Math.random() * 240;
+      const vx = nx * spd * 0.72 + (Math.random() - 0.5) * spd * 0.8;
+      const vy = ny * spd * 0.72 + (Math.random() - 0.5) * spd * 0.8;
+      const vz = nz * spd * 0.72 + 45 + Math.random() * 140;
+      spawnSprite({
+        texMap: tex.spark,
+        posQ,
+        velQ: [vx, vy, vz],
+        scale0: 11 + Math.random() * 6,
+        scale1: 2.0,
+        lifeS: 0.24 + Math.random() * 0.26,
+        colorHex,
+        opacity: 1.0,
+        additive: true,
+        gravity: -520,
+        drag: 0.9,
+        streak: true
+      });
+    }
+  }
+
+  function spawnSprite({ texMap, posQ, velQ, scale0, scale1, lifeS, colorHex = 0xffffff, opacity = 0.9, additive = false, gravity = 0, drag = 1.2, streak = false }) {
     if (!posQ || active.length >= MAX_PARTICLES) return;
     const mat = new THREE.SpriteMaterial({
       map: texMap,
@@ -97,7 +151,7 @@ export function createQuakeVfxManager(scene) {
     });
     const sprite = new THREE.Sprite(mat);
     sprite.position.set(posQ[0], posQ[1], posQ[2]);
-    sprite.scale.set(scale0, scale0, 1);
+    sprite.scale.set(streak ? scale0 * 2.2 : scale0, streak ? scale0 * 0.42 : scale0, 1);
     group.add(sprite);
     active.push({
       sprite,
@@ -109,7 +163,8 @@ export function createQuakeVfxManager(scene) {
       endScale: scale1,
       startOpacity: opacity,
       gravity,
-      drag
+      drag,
+      streak
     });
     spawnedTotal += 1;
   }
@@ -217,6 +272,13 @@ export function createQuakeVfxManager(scene) {
 
   function update(dtS) {
     const dt = Math.min(0.05, Math.max(0.001, dtS));
+    if (muzzleLightAge < muzzleLightMax) {
+      muzzleLightAge += dt;
+      const k = Math.max(0, 1 - muzzleLightAge / muzzleLightMax);
+      muzzleLight.intensity = muzzleLightPeak * k * k;
+    } else if (muzzleLight.intensity !== 0) {
+      muzzleLight.intensity = 0;
+    }
     for (let i = active.length - 1; i >= 0; i -= 1) {
       const p = active[i];
       p.age += dt;
@@ -233,7 +295,7 @@ export function createQuakeVfxManager(scene) {
       p.sprite.position.z += p.vz * dt;
       const u = p.age / p.maxAge;
       const sc = p.startScale + (p.endScale - p.startScale) * u;
-      p.sprite.scale.set(sc, sc, 1);
+      p.sprite.scale.set(p.streak ? sc * 2.2 : sc, p.streak ? sc * 0.42 : sc, 1);
       p.mat.opacity = p.startOpacity * (1 - u * u);
     }
   }
@@ -241,17 +303,23 @@ export function createQuakeVfxManager(scene) {
   function clear() {
     for (const p of active) { group.remove(p.sprite); p.mat.dispose(); }
     active.length = 0;
+    muzzleLightAge = muzzleLightMax;
+    muzzleLight.intensity = 0;
   }
 
   function dispose() {
     clear();
     Object.values(tex).forEach((t) => t.dispose());
+    muzzleLight.dispose?.();
+    group.remove(muzzleLight);
     scene?.remove(group);
   }
 
   return {
     spawnExplosionVfx,
     spawnSparkBurst,
+    spawnRicochetSparks,
+    spawnMuzzleFlash,
     spawnSmokePuff,
     update,
     clear,

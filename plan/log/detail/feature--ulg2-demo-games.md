@@ -103,3 +103,30 @@ Build three demo games using the `ulg2` branch of ULG:
   - `fortress-loop.webm` (`00:13`): LWIR Ironbow fix confirmed — crisp indigo cutaway stone with glowing orange/pink `2170 K` hearth/cave-in hot spots; speech bubble overlap (`00:06–00:11`) and truncated JSON reply queued for Loop 5.
   - `roadrash-loop.webm` (`00:07`): Track-swap reset confirmed (`MPM: 0 pts (0 molten)`); stale `POS 8 / 12` flash (`00:00`) and CSS-filtered IR visor (`00:08–00:10`) queued for Loop 6.
   - `quake-loop.webm`: Corridor props/blast (`Props: 0 blown`), loading flash (`00:00–00:01`), CSS IR filter, muzzle flash & ricochet sparks queued for Loop 3.
+
+### Loop 2 Adversarial Audit Summary (`db895ab`, read-only research subagent)
+
+- Caught **3 P0 bugs** and **9 P1 bugs** in Loop 2 shared code (all fixed immediately in Loop 3):
+  - P0 #1: `eye_rect` written at float offset `160..163` instead of `148..151`, pinning Beer-Lambert refraction & FVM depth occlusion to `(0, 0)`.
+  - P0 #2: `renderStereoFrame()` viewport validation hazard when `width < 2`.
+  - P0 #3: `enterImmersiveVr()` lacked in-flight lock / `sessionEpoch` / `disposed` guard and leaked `nextSession` on setup failure.
+  - P1 #4–#12: `ulg_lwir_ironbow` jump at `384.5 K`, `ulg_is_ir_visor` hijacking `jwst`, stereo `shadowCenter` divergence, `roadOverlay` slide wipe regression (caught by `ulg-e2e`!), `chemOp.resetStats()`, `probeReadBuf.unmap()`, `await isSessionSupported` user-activation loss, zenith/nadir IPD collapse, and `pollInput()` multi-source overwrite.
+
+## 2026-12-30 — Loop 3: Loop 2 P0/P1 Fixes & ULG-Quake WebXR/SBS Stereo + Ballistics
+
+### Changes
+
+- **Shared Engine P0/P1 Remediation (`ulgPbrGpuRenderer.js`, `ulgWebXr.js`, `ulgPhysicsBridge.js`, `roadOverlay.js`, `ulgGpuContext.js`, `hub.js`):** Fixed `FRAME_UNIFORM_FLOATS = 152` (`608` B) & `eye_rect` offset `148`, clamped stereo viewports + `width < 2` fallback + `disposed` guard, continuous C0 `ulg_lwir_ironbow`, narrowed `ulg_is_ir_visor`, shared stereo midpoint `shadowCenter`, epoch-locked `enterImmersiveVr()` preserving user activation, orthogonal zenith/nadir `computeStereoEyePoses()`, largest-axis multi-source `pollInput()`, `clearParticles({ preserveTelemetry })` + `chemOp.resetStats()` + `probeReadBuf.unmap()`, and Hub `xr.dispose()` + silent destroyed-device log.
+- **ULG-Quake WebXR & Ballistics (`engine/webxr.js`, `engine/gl_rmain.js`, `ulgQuakeOverlay.js`, `ulgQuakeVfx.js`, `ulgQuakeDestruction.js`, `engine/cl_tent.js`, `ulgQuakeProps.js`, `quake.html`, `main.js`, `ulgQuakeFallbackArena.js`):** Unified `XR_SCALE = 37.5`, added true SBS stereo rendering in both Three-Quake (`_sbsTempCam` preserving `matrixAutoUpdate = false`) & Slipgate Arena + synchronized `renderStereoFrame()` overlay, wired `createUlgWebXrManager` + `#btn-vr`, added pooled `PointLight` muzzle flash & stretched ricochet spark streaks, flanking props + `inspectPropsRay`, AABB-clamped `findNearestSurface`, `viewerPosQ` decal normal orientation, delayed HUD reveal, `detonatedExploboxes` guard, `clearProps()` GPU disposal, and fallback brick collision / lava+drone hazard damage / manager disposal.
+- **Tests:** Added 5 new unit tests (`29/29`), Quake SBS stereo E2E check, and Quake SBS stereo videocap segment.
+
+### Verification
+
+- `npm test`: **29/29 passed** (`678 ms`).
+- `npm run build`: **passed** (`469 ms`).
+- `npm run test:e2e`: **10/10 passed** (`1.8m`, `0` errors; Road Rash `totalSpawned > 0` restored, Quake SBS stereo passed).
+- `npm run test:videocap`: **4/4 passed** (`53.0s`, `0` errors). All 4 Loop 3 WebM videos watched via `read_file`:
+  - `quake-loop.webm`: Clean loading screen (`00:00–00:01`, zero early HUD flash), flanking props with blazing explosion on fuel drum (`00:05`, `Props: 1 blown`, `430 K · 134 kPa`), cyan Thunderbolt discharge (`00:06`), cool-indigo LWIR Thermal IR (`00:07`), and clean aligned side-by-side stereo WebXR (`00:08–00:09`) with viewmodel & props intact in both eyes.
+  - `voxelcraft-loop.webm`: Fixing `eye_rect` restored crystal-clear Beer-Lambert water refraction & FVM occlusion (`00:06–00:10`). Queued `#tool-bar` early flash (`00:00`) for Loop 4.
+  - `fortress-loop.webm`: Continuous C0 `ulg_lwir_ironbow` pops `2241 K` cave-in/forge cleanly (`00:13`). Queued speech bubble overlap (`00:08–00:11`) for Loop 5.
+  - `roadrash-loop.webm`: Telemetry intact (`MPM: 56 pts (18 molten)`, `427 K`) + clean Sierra swap reset (`00:07`). Queued stale `POS 8 / 12` flash (`00:00–00:01`) and CSS IR visor (`00:08–00:10`) for Loop 6.

@@ -24,10 +24,13 @@ async function probe() {
   try {
     const xr = createUlgWebXrManager({ mode: 'probe' });
     state.webxr = await xr.probeSupport();
+    xr.dispose();
     if (state.webgpu) {
       label.textContent += state.webxr.immersiveVr ? ' · WebXR HMD' : ' · WebXR SBS';
     }
-  } catch {}
+  } catch (err) {
+    state.webxrError = String(err?.message || err);
+  }
 
   try {
     const res = await fetch('./local-models/Qwen2.5-0.5B.Q4_K_M.gguf', { method: 'HEAD' });

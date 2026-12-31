@@ -23,6 +23,7 @@ import {
   quakeToUlgPos,
   quakeDirToUlgDir
 } from './ulgQuakeMaterials.js';
+import { computeStereoEyePoses, DEFAULT_IPD_M } from '../shared/ulgWebXr.js';
 
 export const QUAKE_OCC_DIMS = [48, 24, 48];
 export const QUAKE_OCC_CELL_M = 1.0;
@@ -139,7 +140,17 @@ export async function createQuakeUlgOverlay({ destructionManager, container = do
   }
 
   let frameCounter = 0;
-  function updateAndRender({ dtS = 1 / 60, vieworgQ, vpnQ, vupQ, fovYDeg = 60, entityProbesQ = null, clipBottomHud = true }) {
+  function updateAndRender({
+    dtS = 1 / 60,
+    vieworgQ,
+    vpnQ,
+    vupQ,
+    fovYDeg = 60,
+    entityProbesQ = null,
+    clipBottomHud = true,
+    stereoActive = false,
+    ipdM = DEFAULT_IPD_M
+  }) {
     if (gpu.lost) return [];
     frameCounter += 1;
     const nowS = performance.now() / 1000;
@@ -173,29 +184,56 @@ export async function createQuakeUlgOverlay({ destructionManager, container = do
     const eyeU = quakeToUlgPos(vieworgQ, offQ);
     const fwdU = quakeDirToUlgDir(vpnQ);
     const upU = quakeDirToUlgDir(vupQ);
-    const targetU = [eyeU[0] + fwdU[0] * 10, eyeU[1] + fwdU[1] * 10, eyeU[2] + fwdU[2] * 10];
-    const aspect = overlayCanvas.width / Math.max(1, overlayCanvas.height);
-
-    const view = mat4LookAt(eyeU, targetU, upU);
-    const proj = mat4PerspectiveWebGpu((fovYDeg * Math.PI) / 180, aspect, 4 / 37.5, 4096 / 37.5);
-    const viewProj = mat4Mul(proj, view);
-    const invViewProj = mat4Invert(viewProj);
-
+    const nearM = 4 / 37.5;
+    const farM = 4096 / 37.5;
+    const fovRad = (fovYDeg * Math.PI) / 180;
+    const occluderMeshes = occBuf && occVertCount > 0 ? [{ vertexBuf: occBuf, vertexCount: occVertCount }] : [];
     const tex = ctx.getCurrentTexture();
-    renderer.renderFrame({
-      colorView: tex.createView(),
-      width: overlayCanvas.width,
-      height: overlayCanvas.height,
-      viewProj,
-      invViewProj,
-      cameraPos: eyeU,
-      timeS: nowS,
-      volIntensity: 1.25,
-      occluderMeshes: occBuf && occVertCount > 0 ? [{ vertexBuf: occBuf, vertexCount: occVertCount }] : [],
-      lineBuffer: linePayload,
-      drawMpm: true,
-      drawVolumetric: true
-    });
+
+    if (stereoActive && overlayCanvas.width >= 2) {
+      const poses = computeStereoEyePoses(eyeU, fwdU, upU, ipdM);
+      const halfAspect = (overlayCanvas.width * 0.5) / Math.max(1, overlayCanvas.height);
+      const projS = mat4PerspectiveWebGpu(fovRad, halfAspect, nearM, farM);
+      const lTgt = [poses.leftEye[0] + poses.forward[0] * 10, poses.leftEye[1] + poses.forward[1] * 10, poses.leftEye[2] + poses.forward[2] * 10];
+      const rTgt = [poses.rightEye[0] + poses.forward[0] * 10, poses.rightEye[1] + poses.forward[1] * 10, poses.rightEye[2] + poses.forward[2] * 10];
+      const lVP = mat4Mul(projS, mat4LookAt(poses.leftEye, lTgt, poses.up));
+      const rVP = mat4Mul(projS, mat4LookAt(poses.rightEye, rTgt, poses.up));
+      renderer.renderStereoFrame({
+        colorView: tex.createView(),
+        width: overlayCanvas.width,
+        height: overlayCanvas.height,
+        left: { viewProj: lVP, invViewProj: mat4Invert(lVP), cameraPos: poses.leftEye },
+        right: { viewProj: rVP, invViewProj: mat4Invert(rVP), cameraPos: poses.rightEye },
+        timeS: nowS,
+        volIntensity: 1.25,
+        occluderMeshes,
+        lineBuffer: linePayload,
+        drawMpm: true,
+        drawVolumetric: true
+      });
+    } else {
+      const targetU = [eyeU[0] + fwdU[0] * 10, eyeU[1] + fwdU[1] * 10, eyeU[2] + fwdU[2] * 10];
+      const aspect = overlayCanvas.width / Math.max(1, overlayCanvas.height);
+      const view = mat4LookAt(eyeU, targetU, upU);
+      const proj = mat4PerspectiveWebGpu(fovRad, aspect, nearM, farM);
+      const viewProj = mat4Mul(proj, view);
+      const invViewProj = mat4Invert(viewProj);
+
+      renderer.renderFrame({
+        colorView: tex.createView(),
+        width: overlayCanvas.width,
+        height: overlayCanvas.height,
+        viewProj,
+        invViewProj,
+        cameraPos: eyeU,
+        timeS: nowS,
+        volIntensity: 1.25,
+        occluderMeshes,
+        lineBuffer: linePayload,
+        drawMpm: true,
+        drawVolumetric: true
+      });
+    }
     return physics.getFluidProbes();
   }
 
