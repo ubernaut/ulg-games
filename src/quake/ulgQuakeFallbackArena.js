@@ -199,6 +199,7 @@ export function createFallbackSlipgateArena({
 
   // Subtle centered crosshair
   const crosshair = document.createElement('div');
+  crosshair.className = 'fb-crosshair';
   crosshair.style.cssText = 'position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);color:rgba(251,146,60,0.92);font:700 20px/1 ui-monospace,monospace;pointer-events:none;z-index:12;text-shadow:0 0 6px rgba(0,0,0,0.9);';
   crosshair.textContent = '+';
   container.appendChild(crosshair);
@@ -449,6 +450,7 @@ export function createFallbackSlipgateArena({
 
   // Classic dark industrial Quake-style bottom Status Bar HUD
   const statusBar = document.createElement('div');
+  statusBar.className = 'fb-status-bar';
   statusBar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;height:66px;z-index:22;display:flex;align-items:center;justify-content:center;gap:28px;background:linear-gradient(180deg,rgba(26,20,16,0.95),rgba(14,11,9,0.98));border-top:2px solid #574534;font:800 18px/1 ui-monospace,monospace;color:#f59e0b;letter-spacing:0.06em;';
   statusBar.innerHTML =
     `<div><small style="display:block;font-size:9px;color:#a89a8c">ARMOR</small><span id="fb-armor">100</span></div>` +
@@ -460,6 +462,7 @@ export function createFallbackSlipgateArena({
 
   // Notice banner + real live drag-and-drop / picker pak0.pak loader
   const banner = document.createElement('div');
+  banner.className = 'fb-banner';
   banner.style.cssText = 'position:fixed;left:12px;top:12px;z-index:25;padding:7px 11px;border-radius:8px;background:rgba(12,17,28,0.86);border:1px solid rgba(251,146,60,0.45);color:#e2e8f0;font:600 11px/1.3 ui-sans-serif,system-ui,sans-serif;display:flex;align-items:center;gap:8px;';
   banner.innerHTML = '<span>Slipgate Arena (Offline) · Drop or</span><label style="cursor:pointer;color:#fb923c;text-decoration:underline;">Load pak0.pak<input type="file" accept=".pak" style="display:none" id="pak-upload"/></label>';
   container.appendChild(banner);
@@ -499,6 +502,7 @@ export function createFallbackSlipgateArena({
   const keys = new Set();
 
   const lockHint = document.createElement('div');
+  lockHint.className = 'fb-lock-hint';
   lockHint.style.cssText = 'position:fixed;left:50%;bottom:74px;transform:translateX(-50%);z-index:24;padding:5px 12px;border-radius:999px;background:rgba(11,15,24,0.82);border:1px solid rgba(251,146,60,0.45);color:#f1f5f9;font:600 11px/1.2 ui-sans-serif,system-ui,sans-serif;pointer-events:none;transition:opacity 0.15s ease;';
   lockHint.textContent = 'Click to lock mouse · WASD Strafe · Space Jump · LMB Fire · RMB Alt-Blast · Wheel/1-3 Guns · Esc Unlock';
   container.appendChild(lockHint);
@@ -509,6 +513,7 @@ export function createFallbackSlipgateArena({
   const getUp = () => [0, 0, 1];
 
   function fireShotgun() {
+    if (ammo[1] <= 0) { weaponRecoil = 0.15; return { dryFire: true }; }
     weaponRecoil = 1.0; muzzleTimer = 0.09; ammo[1] = Math.max(0, ammo[1] - 1);
     const fwd = getForward();
     let last = null;
@@ -524,6 +529,7 @@ export function createFallbackSlipgateArena({
   }
 
   function fireRocket() {
+    if (ammo[2] <= 0) { weaponRecoil = 0.15; return { dryFire: true }; }
     weaponRecoil = 1.25; muzzleTimer = 0.12; ammo[2] = Math.max(0, ammo[2] - 1);
     const fwd = getForward();
     const posQ = [originQ[0] + fwd[0] * 28, originQ[1] + fwd[1] * 28, originQ[2] + fwd[2] * 28 - 4];
@@ -544,6 +550,7 @@ export function createFallbackSlipgateArena({
   }
 
   function fireLightning() {
+    if (ammo[3] <= 0) { weaponRecoil = 0.15; return { dryFire: true }; }
     weaponRecoil = 0.7; muzzleTimer = 0.10; ammo[3] = Math.max(0, ammo[3] - 1);
     const fwd = getForward();
     const hit = destructionManager.inspectRay(originQ, fwd, 560);
@@ -594,6 +601,7 @@ export function createFallbackSlipgateArena({
     if (e.code === 'Space' && onGround) { e.preventDefault(); playerVz = 270; onGround = false; }
   };
   const onKeyUp = (e) => keys.delete(e.code);
+  const onBlur = () => { keys.clear(); rightDragging = false; };
   const onContextMenu = (e) => e.preventDefault();
 
   renderer.domElement.addEventListener('contextmenu', onContextMenu);
@@ -603,8 +611,8 @@ export function createFallbackSlipgateArena({
   window.addEventListener('mouseup', onUp);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onBlur);
 
-  let raf = 0;
   let lastT = performance.now() / 1000;
   let touchMove = { x: 0, y: 0 };
   let lastHazardAt = -10;
@@ -723,8 +731,10 @@ export function createFallbackSlipgateArena({
       muzzleStar.visible = false;
       muzzleLight.intensity = 0;
     }
+    const xrMode = xrMgr?.getMode?.() || 'flat';
+    const sbsStereo = xrMode === 'stereo-preview';
     const moveMag = Math.min(1, Math.hypot(mx, my));
-    weaponPivot.position.set(1.6 + Math.sin(now * 6) * 0.4 * moveMag, -7.8 + Math.abs(Math.cos(now * 6)) * 0.4 * moveMag, -14.5 + weaponRecoil * 3.8);
+    weaponPivot.position.set(1.6 + Math.sin(now * 6) * 0.4 * moveMag, -7.8 + Math.abs(Math.cos(now * 6)) * 0.4 * moveMag, (sbsStereo ? -18.5 : -14.5) + weaponRecoil * 3.8);
 
     const elArmor = document.getElementById('fb-armor');
     if (elArmor) elArmor.textContent = String(armor);
@@ -737,9 +747,8 @@ export function createFallbackSlipgateArena({
     const elDrones = document.getElementById('fb-drones');
     if (elDrones) elDrones.textContent = String(aliveDrones);
 
-    const stereoActive = Boolean(xrMgr?.isStereoActive?.());
     const cssWCheck = renderer.domElement.clientWidth || window.innerWidth || 1280;
-    if (stereoActive && cssWCheck >= 2) {
+    if (sbsStereo && cssWCheck >= 2) {
       const cssW = cssWCheck;
       const cssH = renderer.domElement.clientHeight || window.innerHeight || 720;
       const cssHalfW = Math.floor(cssW * 0.5);
@@ -775,21 +784,25 @@ export function createFallbackSlipgateArena({
     } else {
       renderer.render(scene, camera);
     }
-    const probes = overlay?.updateAndRender({
-      dtS: dt,
-      vieworgQ: originQ,
-      vpnQ: fwd,
-      vupQ: getUp(),
-      fovYDeg: camera.fov,
-      entityProbesQ: [originQ],
-      clipBottomHud: true,
-      stereoActive,
-      ipdM: xrMgr?.ipdM || 0.064
-    });
-    onHudUpdate?.({ dt, originQ, fwd, probes });
-    raf = requestAnimationFrame(tick);
+    if (xrMode !== 'immersive-vr') {
+      const probes = overlay?.updateAndRender({
+        dtS: dt,
+        vieworgQ: originQ,
+        vpnQ: fwd,
+        vupQ: getUp(),
+        fovYDeg: camera.fov,
+        entityProbesQ: [originQ],
+        clipBottomHud: true,
+        clipBottomHudPx: 66,
+        stereoActive: sbsStereo,
+        ipdM: xrMgr?.ipdM || 0.064
+      });
+      onHudUpdate?.({ dt, originQ, fwd, probes });
+    } else {
+      onHudUpdate?.({ dt, originQ, fwd, probes: [] });
+    }
   };
-  raf = requestAnimationFrame(tick);
+  renderer.setAnimationLoop(tick);
 
   const resetArena = () => {
     for (const col of brickCols) {
@@ -800,6 +813,7 @@ export function createFallbackSlipgateArena({
     for (const d of drones) {
       d.alive = true;
       d.hp = d.maxHp;
+      d.flash = 0;
       d.group.visible = true;
       d.posQ = [d.x, d.baseY, d.z];
       d.group.position.set(d.x, d.baseY, d.z);
@@ -807,11 +821,26 @@ export function createFallbackSlipgateArena({
     for (const r of rockets) scene.remove(r.mesh);
     rockets.length = 0;
     originQ[0] = 0; originQ[1] = 0; originQ[2] = 36;
+    yaw = 0;
+    pitch = -0.05;
     playerVz = 0;
     onGround = true;
+    weaponRecoil = 0;
+    muzzleTimer = 0;
+    muzzleStar.visible = false;
+    muzzleLight.intensity = 0;
+    lastHazardAt = -10;
+    rightDragging = false;
+    touchMove = { x: 0, y: 0 };
+    keys.clear();
+    setWeapon(2);
     ammo = { 1: 25, 2: 50, 3: 100 };
     health = 100;
     armor = 100;
+    attachedDecals?.clear?.();
+    attachedVfx?.clear?.();
+    destructionManager.restoreTerrain?.();
+    overlay?.recenterPhysicsWindow([0, 0, 32]);
   };
 
   return {
@@ -835,16 +864,19 @@ export function createFallbackSlipgateArena({
     setTouchMove: (v) => { touchMove = v; },
     applyTouchLook: ({ dx, dy }) => { yaw -= dx * 0.006; pitch = Math.max(-1.2, Math.min(1.2, pitch - dy * 0.006)); },
     dispose() {
-      cancelAnimationFrame(raf);
+      renderer.setAnimationLoop(null);
       window.removeEventListener('resize', resize);
       window.removeEventListener('drop', onDrop);
       window.removeEventListener('dragover', onDragOver);
       document.removeEventListener('pointerlockchange', onPlChange);
       renderer.domElement.removeEventListener('contextmenu', onContextMenu);
+      renderer.domElement.removeEventListener('mousedown', onDown);
+      renderer.domElement.removeEventListener('wheel', onWheel);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
       banner.remove();
       lockHint.remove();
       crosshair.remove();

@@ -40,6 +40,7 @@ uniform float uEmiss;
 uniform float uIsSky;
 uniform float uMetalness;
 uniform float uSunGain;
+uniform float uAlpha;
 varying vec3 vWorldPos;
 varying vec3 vWorldNrm;
 varying vec3 vLocalDir;
@@ -81,12 +82,14 @@ void main() {
     col = mix(vec3(0.02, 0.08, 0.05), vec3(0.18, 1.0, 0.55), clamp(rf, 0.0, 1.0));
     col += vec3(1.0, 0.82, 0.18) * fres * uMetalness;
   }
-  gl_FragColor = vec4(pow(max(col, vec3(0.0)), vec3(1.0 / 2.2)), 1.0);
+  float peak = max(col.r, max(col.g, col.b));
+  vec3 mapped = peak > 1.0 ? col / (1.0 + (peak - 1.0)) : col;
+  gl_FragColor = vec4(max(mapped, vec3(0.0)), uAlpha);
 }
 `;
 
-function tagThermal(obj, tempK, { emiss = 0.92, isSky = false, metalness = 0.15, sunGain = 24.0 } = {}) {
-  obj.userData.thermal = { tempK, emiss, isSky, metalness, sunGain };
+function tagThermal(obj, tempK, { emiss = 0.92, isSky = false, metalness = 0.15, sunGain = 24.0, alpha = 1.0 } = {}) {
+  obj.userData.thermal = { tempK, emiss, isSky, metalness, sunGain, alpha };
   return obj;
 }
 
@@ -234,8 +237,8 @@ function buildMotorcycleRig(primaryColor, isCop = false) {
   const fairing = tagThermal(new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.44, 0.62), frameMat), 365, { metalness: 0.72, sunGain: 34 });
   fairing.position.set(0, 0.88, -0.45);
   fairing.rotation.x = 0.25;
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.9, roughness: 0.12, transparent: true, opacity: 0.72 });
-  const windscreen = tagThermal(new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.26, 0.06), glassMat), 305, { metalness: 0.2 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.9, roughness: 0.12, transparent: true, opacity: 0.34 });
+  const windscreen = tagThermal(new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.26, 0.06), glassMat), 305, { metalness: 0.2, alpha: 0.26 });
   windscreen.position.set(0, 1.15, -0.58);
   windscreen.rotation.x = -0.55;
   // Twin cockpit gauges & handlebar mirrors for stereoscopic VR view
@@ -402,7 +405,8 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
   let fogHex = 0xcbd5e1;
 
   function getThermalMaterial(spec) {
-    const key = `${spec.tempK}|${spec.emiss}|${spec.isSky ? 1 : 0}|${spec.metalness}|${spec.sunGain}`;
+    const alpha = spec.alpha ?? 1.0;
+    const key = `${spec.tempK}|${spec.emiss}|${spec.isSky ? 1 : 0}|${spec.metalness}|${spec.sunGain}|${alpha}`;
     if (thermalMatCache.has(key)) return thermalMatCache.get(key);
     const mat = new THREE.ShaderMaterial({
       uniforms: {
@@ -411,12 +415,14 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
         uEmiss: { value: spec.emiss ?? 0.92 },
         uIsSky: { value: spec.isSky ? 1.0 : 0.0 },
         uMetalness: { value: spec.metalness ?? 0.15 },
-        uSunGain: { value: spec.sunGain ?? 24.0 }
+        uSunGain: { value: spec.sunGain ?? 24.0 },
+        uAlpha: { value: alpha }
       },
       vertexShader: EM_THERMAL_VERT,
       fragmentShader: EM_THERMAL_FRAG,
+      transparent: alpha < 0.99,
       side: spec.isSky ? THREE.BackSide : THREE.FrontSide,
-      depthWrite: !spec.isSky
+      depthWrite: !spec.isSky && alpha >= 0.99
     });
     mat.userData.isSharedThermal = true;
     thermalMatCache.set(key, mat);
@@ -455,8 +461,13 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
       if (modeIdx === 0) {
         obj.material = obj.userData.pbrMaterial;
       } else {
-        const spec = obj.userData.thermal || { tempK: 298, emiss: 0.9, isSky: false, metalness: 0.12, sunGain: 20 };
-        obj.material = getThermalMaterial(spec);
+        let spec = obj.userData.thermal || null;
+        let cur = obj.parent;
+        while (!spec && cur && cur !== worldRoot) {
+          if (cur.userData?.thermal) spec = cur.userData.thermal;
+          cur = cur.parent;
+        }
+        obj.material = getThermalMaterial(spec || { tempK: 298, emiss: 0.9, isSky: false, metalness: 0.12, sunGain: 20 });
       }
     });
   }
@@ -562,7 +573,7 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
         new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.14, metalness: 0.55 })
       ), 278, { metalness: 0.15, sunGain: 12 });
       ocean.rotation.x = -Math.PI * 0.5;
-      ocean.position.set(minTrackX - 2030, -14, -2200);
+      ocean.position.set(minTrackX - 2080, -3.5, -2200);
       trackGroup.add(ocean);
     }
 
@@ -840,7 +851,9 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
     if (playerRig.torso) playerRig.torso.visible = !useCockpit;
     if (playerRig.head) playerRig.head.visible = !useCockpit;
 
-    const fovTarget = (useCockpit ? 72 : 64) + Math.min(18, sim.player.speedMs * 0.22) + (sim.player.nitroActive ? 5 : 0);
+    const fovTarget = xrMode === 'flat'
+      ? ((useCockpit ? 72 : 64) + Math.min(18, sim.player.speedMs * 0.22) + (sim.player.nitroActive ? 5 : 0))
+      : 72;
     camera.fov += (fovTarget - camera.fov) * 0.12;
     camera.updateProjectionMatrix();
 
@@ -851,18 +864,13 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
     let eyeWorld;
     let targetWorld;
     if (useCockpit) {
-      const leanX = pTr.rightX * (-sim.player.rollRad * 0.24);
-      const leanZ = pTr.rightZ * (-sim.player.rollRad * 0.24);
-      eyeWorld = [
-        pTr.x + pTr.fwdX * 0.02 + leanX,
-        pTr.y + (sim.player.yAir || 0) + 1.38,
-        pTr.z + pTr.fwdZ * 0.02 + leanZ
-      ];
-      targetWorld = [
-        pTr.x + pTr.fwdX * 26.0,
-        pTr.y + (sim.player.yAir || 0) + 1.15 + Math.sin(pTr.pitch) * 18.0,
-        pTr.z + pTr.fwdZ * 26.0
-      ];
+      playerRig.root.updateMatrixWorld(true);
+      const localEye = new THREE.Vector3(0, 1.54, -0.02);
+      const localTgt = new THREE.Vector3(0, 1.32, -28);
+      playerRig.root.localToWorld(localEye);
+      playerRig.root.localToWorld(localTgt);
+      eyeWorld = [localEye.x, localEye.y, localEye.z];
+      targetWorld = [localTgt.x, localTgt.y, localTgt.z];
     } else {
       const camBack = 5.4 + (sim.player.nitroActive ? 0.65 : 0);
       eyeWorld = [
@@ -882,7 +890,7 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
     const dz = targetWorld[2] - eyeWorld[2];
     const dl = Math.hypot(dx, dy, dz) || 1;
     const fwd = [dx / dl, dy / dl, dz / dl];
-    const bankRad = xrMode === 'immersive-vr' ? 0 : -sim.player.rollRad * (useCockpit ? 0.08 : 0.18);
+    const bankRad = xrMode === 'flat' ? -sim.player.rollRad * (useCockpit ? 0.08 : 0.18) : 0;
     const cameraUpWorld = rollUpAroundForward(fwd, bankRad);
 
     const cssW = renderer.domElement.clientWidth || window.innerWidth;
@@ -895,8 +903,9 @@ export function createRoadRashRenderer(initialSim, { container = document.body }
     if (skyDome) skyDome.position.set(eyeWorld[0], eyeWorld[1] - 20, eyeWorld[2]);
 
     if (xrMode === 'immersive-vr') {
-      xrRig.position.set(eyeWorld[0], eyeWorld[1] - 0.9, eyeWorld[2]);
-      xrRig.rotation.set(0, -pTr.yaw, 0);
+      xrRig.position.set(eyeWorld[0], eyeWorld[1] - 0.15, eyeWorld[2]);
+      xrRig.rotation.order = 'YXZ';
+      xrRig.rotation.set(pTr.pitch * 0.5, -pTr.yaw, 0);
       renderer.setScissorTest(false);
       renderer.setViewport(0, 0, cssW, cssH);
       renderer.render(scene, camera);

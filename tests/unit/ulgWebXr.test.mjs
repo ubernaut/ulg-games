@@ -212,6 +212,42 @@ test('WebXR late setSession abort from cancelled attempt never clobbers newer li
   }
 });
 
+test('WebXR setStereoPreview clears enteringPromise and clamps ipdM <= 0.25 (Loop 7)', async () => {
+  let reqCount = 0;
+  let resolveReq1 = null;
+  const sess1 = { inputSources: [], addEventListener: () => {}, requestReferenceSpace: async () => ({}), end: async () => {} };
+  const sess2 = { inputSources: [], addEventListener: () => {}, requestReferenceSpace: async () => ({}), end: async () => {} };
+  const prevNav = globalThis.navigator;
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      ...prevNav,
+      xr: {
+        isSessionSupported: async () => true,
+        requestSession: async () => (++reqCount === 1
+          ? new Promise((res) => { resolveReq1 = () => res(sess1); })
+          : sess2)
+      }
+    }
+  });
+  try {
+    const xr = createUlgWebXrManager({ mode: 'native-webgpu', ipdM: 9.0 });
+    assert.equal(xr.ipdM, 0.25, 'ipdM must clamp to <= 0.25 m');
+    const p1 = xr.enterImmersiveVr();
+    xr.setStereoPreview(true);
+    xr.setStereoPreview(false);
+    await xr.enterImmersiveVr();
+    assert.equal(xr.getMode(), 'immersive-vr');
+    assert.equal(xr.getSession(), sess2);
+    resolveReq1();
+    await p1;
+    assert.equal(xr.getSession(), sess2);
+    await xr.exit();
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+  }
+});
+
 test('computeStereoEyePoses stays orthogonal & preserves IPD at zenith/nadir (P1 #11)', () => {
   for (const fwd of [[0, 1, 0], [0, -1, 0]]) {
     const p = computeStereoEyePoses([0, 2, 0], fwd, [0, 1, 0], DEFAULT_IPD_M);

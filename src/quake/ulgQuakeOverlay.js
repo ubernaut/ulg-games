@@ -148,13 +148,16 @@ export async function createQuakeUlgOverlay({ destructionManager, container = do
     fovYDeg = 60,
     entityProbesQ = null,
     clipBottomHud = true,
+    clipBottomHudPx = 0,
     stereoActive = false,
     ipdM = DEFAULT_IPD_M
   }) {
     if (gpu.lost) return [];
     frameCounter += 1;
     const nowS = performance.now() / 1000;
-    overlayCanvas.style.clipPath = clipBottomHud ? 'inset(0 0 20% 0)' : 'none';
+    overlayCanvas.style.clipPath = clipBottomHudPx > 0
+      ? `inset(0 0 ${clipBottomHudPx}px 0)`
+      : (clipBottomHud ? 'inset(0 0 20% 0)' : 'none');
 
     const offQ = destructionManager.originOffsetQ;
     if (Array.isArray(entityProbesQ) && entityProbesQ.length > 0) {

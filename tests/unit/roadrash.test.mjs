@@ -159,3 +159,53 @@ test('ULG-Rash Loop 6: staggered pack start, upgrade persistence, wrecked lock, 
   simWrap.step(0.05, {});
   assert.ok(Math.abs(simWrap.traffic[0].s - simWrap.player.s) >= 120, `wrapped car spawned too close: ${simWrap.traffic[0].s}`);
 });
+
+test('ULG-Rash Loop 7: finish-order tie-break, wipeout finish win, s=249 wrap, wrecked buy guard & cop cap', () => {
+  const tr = buildRoadTrack('pacific');
+
+  // 11 rivals reach finish ahead of player -> player finishes P12, NOT P1!
+  const simTie = createRoadRashSimulation(tr);
+  for (const r of simTie.rivals) {
+    r.s = tr.lengthM - 5;
+    r.speedMs = 40;
+    r.wipeoutTimer = 0;
+  }
+  simTie.player.s = tr.lengthM - 120;
+  simTie.player.speedMs = 40;
+  simTie.step(0.05, { throttle: 1 });
+  simTie.player.s = tr.lengthM - 5;
+  simTie.step(0.05, { throttle: 1 });
+  assert.equal(simTie.player.finished, true);
+  assert.equal(simTie.player.finishPosition, 12, 'All 11 rivals finished first so player must be P12');
+
+  // Wipeout across finish line awards win instead of cop bust
+  const simSlide = createRoadRashSimulation(tr);
+  simSlide.player.s = tr.lengthM - 3;
+  simSlide.player.wipeoutTimer = 0.01;
+  simSlide.cop.s = simSlide.player.s;
+  simSlide.step(0.05, {});
+  assert.equal(simSlide.player.finished, true);
+  assert.equal(simSlide.player.busted, false);
+
+  // s=249 traffic wrap keeps >= 220 m clearance
+  const simW = createRoadRashSimulation(tr);
+  simW.player.s = 249;
+  simW.traffic[0].s = tr.lengthM - 10;
+  simW.traffic[0].speedMs = 20;
+  simW.step(0.05, {});
+  assert.ok(Math.abs(simW.traffic[0].s - simW.player.s) >= 220, `s=249 wrap spawned too close: ${simW.traffic[0].s}`);
+
+  // buyUpgrade rejected when wrecked
+  const simBuy = createRoadRashSimulation(tr);
+  simBuy.player.cash = 1000;
+  simBuy.player.wrecked = true;
+  assert.equal(simBuy.buyUpgrade('frame').ok, false);
+
+  // Cop pursuit capped at <= 60 m/s
+  const simCop = createRoadRashSimulation(tr);
+  simCop.player.s = 500;
+  simCop.player.speedMs = 80;
+  simCop.cop.s = 100;
+  for (let i = 0; i < 60; i += 1) simCop.step(0.05, { throttle: 1 });
+  assert.ok(simCop.cop.speedMs <= 60.5, `cop exceeded fair cap: ${simCop.cop.speedMs}`);
+});

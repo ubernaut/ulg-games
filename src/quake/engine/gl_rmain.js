@@ -1288,7 +1288,8 @@ export function R_RenderView() {
 			const fullH = renderer.domElement.height || 720;
 			const halfW = Math.floor( fullW * 0.5 );
 			const cssH = renderer.domElement.clientHeight || window.innerHeight || 720;
-			const cssHalfW = Math.floor( cssW * 0.5 );
+			const dpr = renderer.getPixelRatio() || 1;
+			const cssHalfW = halfW / dpr;
 			const halfIpdQ = getSbsIpdM() * 0.5 * XR_SCALE;
 
 			_sbsTempCam.fov = camera.fov;

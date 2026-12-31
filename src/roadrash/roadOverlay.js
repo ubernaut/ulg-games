@@ -17,8 +17,8 @@ import {
 } from '../shared/ulgPbrGpuRenderer.js';
 import { getRoadRashMaterialBank } from './roadPhysics.js';
 
-export const RASH_OCC_DIMS = [32, 16, 40];
-export const RASH_OCC_CELL_M = 1.75;
+export const RASH_OCC_DIMS = [36, 16, 36];
+export const RASH_OCC_CELL_M = 2.0;
 
 export async function createRoadRashOverlay({ container = document.body } = {}) {
   const gpu = await initUlgWebGpu({ label: 'ulg-rash-webgpu', optionalFeatures: ['shader-f16'] });
@@ -51,8 +51,8 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
   const physics = createUlgGamePhysicsWorld(gpu.device, {
     label: 'ulg-rash-physics',
     materialBank,
-    domainMinM: [-28, -4, -44],
-    domainMaxM: [28, 18, 28],
+    domainMinM: [-36, -2, -36],
+    domainMaxM: [36, 30, 36],
     fluidGridDims: [14, 10, 14],
     mpmGridDims: [20, 12, 20],
     mpmCapacity: 1536,
@@ -63,13 +63,13 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
     enableChemistry: true
   });
 
-  // Flat basalt asphalt road deck at y = 0 so sparks bounce & skid visibly along the tarmac!
+  // Flat basalt asphalt road deck at y = 0 (iy=0 spans [-2, 0] in domainMinM)
   const [ox, oy, oz] = RASH_OCC_DIMS;
   const occGrid = new Uint32Array(ox * oy * oz);
   const asphaltId = materialBank.getMaterialInfo('FeMgSiO4').index;
   for (let iz = 0; iz < oz; iz += 1) {
     for (let ix = 0; ix < ox; ix += 1) {
-      occGrid[(iz * oy + 1) * ox + ix] = (asphaltId << 8) | 1;
+      occGrid[(iz * oy + 0) * ox + ix] = (asphaltId << 8) | 1;
     }
   }
   physics.uploadSolidOccupancy(occGrid);
@@ -81,6 +81,8 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
   });
 
   const anchorWorld = [0, 0, 0];
+  let anchorInitialized = false;
+  const lastPlayerFwd = [0, 0, -1];
 
   function toLocal(worldPos) {
     return [
@@ -93,14 +95,19 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
   function spawnEventBurst(ev) {
     if (!ev?.posWorld || gpu.lost) return;
     const local = toLocal(ev.posWorld);
-    if (local[0] < -26 || local[0] > 26 || local[2] < -42 || local[2] > 26) return;
+    if (local[0] < -34 || local[0] > 34 || local[2] < -34 || local[2] > 34) return;
 
     if (ev.kind === 'scrape_sparks' || ev.kind === 'landing_sparks') {
       const n = ev.kind === 'scrape_sparks' ? 14 : 18;
       const pos = [], vel = [];
       for (let i = 0; i < n; i += 1) {
+        const back = 4.0 + Math.random() * 8.0;
         pos.push([local[0] + (Math.random() - 0.5) * 0.4, Math.max(0.25, local[1]), local[2] + (Math.random() - 0.5) * 0.4]);
-        vel.push([(Math.random() - 0.5) * 6.5, 2.2 + Math.random() * 5.0, 4.0 + Math.random() * 8.0]);
+        vel.push([
+          -lastPlayerFwd[0] * back + (Math.random() - 0.5) * 6.5,
+          2.2 + Math.random() * 5.0,
+          -lastPlayerFwd[2] * back + (Math.random() - 0.5) * 6.5
+        ]);
       }
       physics.spawnMpmCluster({ positions: pos, velocities: vel, matKeyOrId: 'Fe', tempK: 1920, radiusM: 0.025, damageInit: 0.8 });
     } else if (ev.kind === 'melee_hit') {
@@ -157,8 +164,13 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
     } else if (ev.kind === 'puddle_spray') {
       const pos = [], vel = [];
       for (let i = 0; i < 8; i += 1) {
+        const back = 2.5 + Math.random() * 4.2;
         pos.push([local[0] + (Math.random() - 0.5) * 0.35, Math.max(0.15, local[1]), local[2] + (Math.random() - 0.5) * 0.25]);
-        vel.push([(Math.random() - 0.5) * 3.8, 1.8 + Math.random() * 2.8, 2.5 + Math.random() * 4.2]);
+        vel.push([
+          -lastPlayerFwd[0] * back + (Math.random() - 0.5) * 3.8,
+          1.8 + Math.random() * 2.8,
+          -lastPlayerFwd[2] * back + (Math.random() - 0.5) * 3.8
+        ]);
       }
       physics.spawnMpmCluster({ positions: pos, velocities: vel, matKeyOrId: 'H2O', tempK: 288, radiusM: 0.08, damageInit: 0.3 });
     }
@@ -188,11 +200,18 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
     overlayCanvas.style.display = 'block';
     frameCounter += 1;
 
-    // Slide physics frame far enough ahead along heading so rolling sparks/fireballs survive high-speed runs
-    if (Math.hypot(playerWorldPos[0] - anchorWorld[0], playerWorldPos[2] - anchorWorld[2]) > 26 || Math.abs(playerWorldPos[1] - anchorWorld[1]) > 6) {
-      anchorWorld[0] = playerWorldPos[0] + playerFwdWorld[0] * 12;
+    lastPlayerFwd[0] = playerFwdWorld[0];
+    lastPlayerFwd[1] = 0;
+    lastPlayerFwd[2] = playerFwdWorld[2];
+    if (!anchorInitialized) {
+      anchorWorld[0] = playerWorldPos[0] + playerFwdWorld[0] * 18;
       anchorWorld[1] = playerWorldPos[1];
-      anchorWorld[2] = playerWorldPos[2] + playerFwdWorld[2] * 12;
+      anchorWorld[2] = playerWorldPos[2] + playerFwdWorld[2] * 18;
+      anchorInitialized = true;
+    } else if (Math.hypot(playerWorldPos[0] - anchorWorld[0], playerWorldPos[2] - anchorWorld[2]) > 30 || Math.abs(playerWorldPos[1] - anchorWorld[1]) > 8) {
+      anchorWorld[0] = playerWorldPos[0] + playerFwdWorld[0] * 18;
+      anchorWorld[1] = playerWorldPos[1];
+      anchorWorld[2] = playerWorldPos[2] + playerFwdWorld[2] * 18;
       physics.clearParticles({ preserveTelemetry: true });
       physics.uploadSolidOccupancy(occGrid);
     }
@@ -250,6 +269,7 @@ export async function createRoadRashOverlay({ container = document.body } = {}) 
     anchorWorld[0] = 0;
     anchorWorld[1] = 0;
     anchorWorld[2] = 0;
+    anchorInitialized = false;
     physics.clearParticles();
     physics.uploadSolidOccupancy(occGrid);
   }

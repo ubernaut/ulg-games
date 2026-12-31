@@ -88,6 +88,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
     busted: false,
     wrecked: false,
     finished: false,
+    finishOrder: 0,
     finishTimeS: 0,
     finishPosition: 0,
     lastPrizeCash: 0,
@@ -121,7 +122,9 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
     attackCooldown: 1.5 + i * 0.35,
     attackSide: 1,
     laneTimer: 1.5 + (i % 4) * 0.9,
-    koCount: 0
+    koCount: 0,
+    finished: false,
+    finishOrder: 0
   }));
 
   // Motor Cop patrol pursuing reckless riders
@@ -155,6 +158,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
   }
 
   let simTimeS = 0;
+  let finishOrderCounter = 0;
   let combatHits = 0;
   let wipeouts = 0;
   let stolenWeapons = 0;
@@ -172,6 +176,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
   }
 
   function buyUpgrade(upgradeId) {
+    if (player.wrecked || player.busted) return { ok: false, reason: 'Race ended' };
     const u = RASH_UPGRADES.find((item) => item.id === upgradeId);
     if (!u) return { ok: false, reason: 'Unknown upgrade' };
     if (player.ownedUpgrades.has(u.id)) {
@@ -183,8 +188,8 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
     player.ownedUpgrades.add(u.id);
     if (u.kind === 'weapon') player.weapon = u.weaponId;
     applyUpgrades();
-    player.bikeHp = player.maxBikeHp;
-    player.nitro = player.maxNitro;
+    if (u.stat === 'frame') player.bikeHp = Math.min(player.maxBikeHp, player.bikeHp + 35);
+    if (u.stat === 'nitro') player.nitro = Math.min(player.maxNitro, player.nitro + 40);
     return { ok: true, cash: player.cash, weapon: player.weapon };
   }
 
@@ -208,6 +213,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
   }
 
   function findMeleeTarget(reachLat, reachLong) {
+    if (player.yAir >= 1.35) return null;
     let best = null;
     let bestD = Infinity;
     for (const r of rivals) {
@@ -285,8 +291,28 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
 
   function getPosition() {
     let rank = 1;
-    for (const r of rivals) if (r.s > player.s) rank += 1;
+    for (const r of rivals) {
+      if (player.finished) {
+        if (r.finished && r.finishOrder < player.finishOrder) rank += 1;
+      } else if (r.finished || r.s > player.s) {
+        rank += 1;
+      }
+    }
     return rank;
+  }
+
+  function markPlayerFinished() {
+    if (player.finished) return;
+    player.finished = true;
+    player.finishOrder = ++finishOrderCounter;
+    player.finishTimeS = simTimeS;
+    const pos = getPosition();
+    const prize = Math.round(track.prizeCash * Math.max(0.15, (13 - pos) / 12));
+    player.finishPosition = pos;
+    player.lastPrizeCash = prize;
+    player.cash += prize;
+    emit({ kind: 'finish', position: pos, prize, finishTimeS: simTimeS });
+    emit({ kind: 'banner', text: `FINISH #${pos}! +$${prize}` });
   }
 
   function step(dtRaw, input = {}) {
@@ -337,12 +363,14 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
       }
       if (player.wipeoutTimer <= 0) {
         player.rollRad = 0;
-        if (player.bikeHp <= 0 && !player.wrecked) {
+        if (!player.finished && player.s >= track.lengthM - 6) {
+          markPlayerFinished();
+        } else if (player.bikeHp <= 0 && !player.wrecked) {
           player.wrecked = true;
           player.speedMs = 0;
           player.cash = Math.max(0, player.cash - 120);
           emit({ kind: 'banner', text: 'BIKE TOTALED! -$120 TOW' });
-        } else if (Math.abs(cop.s - player.s) < 28 && !player.busted) {
+        } else if (Math.abs(cop.s - player.s) < 15 && !player.busted) {
           // Check if busted by nearby motor cop while down!
           player.busted = true;
           emit({ kind: 'banner', text: 'BUSTED! -$100 FINE' });
@@ -350,6 +378,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
         }
       }
     } else if (!player.busted) {
+      player.stamina = Math.min(player.maxStamina, player.stamina + 3.0 * dt);
       const throttle = Math.max(0, Math.min(1, Number(input.throttle) || 0));
       const brake = Math.max(0, Math.min(1, Number(input.brake) || 0));
       const steer = Math.max(-1, Math.min(1, Number(input.steer) || 0));
@@ -415,15 +444,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
 
       // Check finish line!
       if (!player.finished && player.s >= track.lengthM - 6) {
-        player.finished = true;
-        player.finishTimeS = simTimeS;
-        const pos = getPosition();
-        const prize = Math.round(track.prizeCash * Math.max(0.15, (13 - pos) / 12));
-        player.finishPosition = pos;
-        player.lastPrizeCash = prize;
-        player.cash += prize;
-        emit({ kind: 'finish', position: pos, prize, finishTimeS: simTimeS });
-        emit({ kind: 'banner', text: `FINISH #${pos}! +$${prize}` });
+        markPlayerFinished();
       }
     }
 
@@ -492,6 +513,10 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
       const targetSpd = 38 + r.skill * 24 + (r.s < player.s - 30 ? 8 : (r.s > player.s + 140 ? -6 : 0));
       r.speedMs += (targetSpd - r.speedMs) * 1.4 * dt;
       r.s = Math.min(track.lengthM, r.s + r.speedMs * dt);
+      if (!r.finished && r.s >= track.lengthM - 6) {
+        r.finished = true;
+        r.finishOrder = ++finishOrderCounter;
+      }
       r.wheelAngle += (r.speedMs / 0.34) * dt;
       const steerR = Math.max(-1, Math.min(1, (avoidLane - r.lateral) * 0.65));
       r.lateralVel += (steerR * 6.0 - r.lateralVel * 4.0) * dt;
@@ -503,7 +528,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
       const ds = Math.abs(r.s - player.s);
       const dl = Math.abs(r.lateral - player.lateral);
       if (ds < nearestD) { nearestD = ds; nearestRival = r; }
-      if (ds < 2.1 && dl < 1.15 && player.wipeoutTimer <= 0) {
+      if (ds < 2.1 && dl < 1.15 && player.wipeoutTimer <= 0 && player.yAir < 1.35) {
         const push = player.lateral >= r.lateral ? 1 : -1;
         player.lateralVel += push * 4.2;
         r.lateralVel -= push * 4.2;
@@ -525,8 +550,8 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
     }
     if (nearestRival && nearestD < 12) focusedRival = nearestRival;
 
-    // 4. Motor Cop pursuit
-    const copTargetSpd = player.s > cop.s ? Math.min(72, player.speedMs + 6) : 34;
+    // 4. Motor Cop pursuit (capped below top race speed for fair escapes)
+    const copTargetSpd = player.s > cop.s ? Math.min(60, player.speedMs + 3.5) : 34;
     cop.speedMs += (copTargetSpd - cop.speedMs) * 0.9 * dt;
     cop.s = Math.min(track.lengthM, cop.s + cop.speedMs * dt);
     cop.wheelAngle += (cop.speedMs / 0.34) * dt;
@@ -536,11 +561,10 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
     for (const car of traffic) {
       if (car.wreckTimer > 0) { car.wreckTimer = Math.max(0, car.wreckTimer - dt); continue; }
       car.s += car.speedMs * dt;
-      if (car.s < 20) car.s = track.lengthM - 60;
-      if (car.s > track.lengthM - 30) car.s = 90;
-      if (Math.abs(car.s - player.s) < 160 && (car.s === track.lengthM - 60 || car.s === 90)) {
-        const shift = player.s > track.lengthM * 0.5 ? -180 : 180;
-        car.s = Math.max(40, Math.min(track.lengthM - 40, car.s + shift));
+      if (car.s < 20 || car.s > track.lengthM - 30) {
+        const preferredAhead = Math.min(track.lengthM - 40, player.s + 260 + (car.oncoming ? 80 : 0));
+        const preferredBehind = Math.max(40, player.s - 260);
+        car.s = (preferredAhead - player.s >= 220) ? preferredAhead : preferredBehind;
       }
       if (!player.finished && !player.wrecked && player.wipeoutTimer <= 0 && player.yAir < 1.3 && Math.abs(car.s - player.s) < 3.4 && Math.abs(car.lateral - player.lateral) < 1.75) {
         car.wreckTimer = 3.0;
@@ -557,6 +581,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
   }
 
   function triggerCrashDemo() {
+    if (player.wipeoutTimer > 0) return;
     player.speedMs = Math.max(player.speedMs, 52);
     triggerWipeout(player, 'demo_crash', 1);
     const tr = sampleTrackAt(track, player.s, player.lateral);
@@ -567,7 +592,7 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
     return {
       simTimeS,
       speedMph: Math.round(player.speedMs * 2.23694),
-      rpmPct: Math.min(100, Math.round(((player.speedMs % 16) / 16) * 85 + (player.nitroActive ? 15 : 0))),
+      rpmPct: Math.min(100, Math.round(((player.speedMs % 13) / 13) * 85 + (player.nitroActive ? 15 : 0))),
       gear: Math.max(1, Math.min(6, Math.floor(player.speedMs / 13) + 1)),
       position: getPosition(),
       totalRacers: rivals.length + 1,

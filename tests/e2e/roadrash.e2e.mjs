@@ -50,19 +50,35 @@ test('ULG-Rash loads Pacific Coast Highway with live WebGPU sparks, nitro FVM pl
     return c ? c.style.filter : '';
   });
   expect(irFilter === '' || irFilter === 'none').toBe(true);
+  const irTitle = await page.locator('#em-scale-title').textContent();
+  expect(irTitle).toContain('LWIR');
   await page.screenshot({ path: 'test-results/roadrash-04-thermal-visor.png' });
+
+  await page.evaluate(() => window.__ULG_ROADRASH__.setVisor('uv'));
+  await page.waitForTimeout(100);
+  const uvTitle = await page.locator('#em-scale-title').textContent();
+  expect(uvTitle).toContain('UV');
 
   await page.evaluate(() => {
     window.__ULG_ROADRASH__.setVisor('vis');
     window.__ULG_ROADRASH__.webxr.setStereoPreview(true);
   });
   await page.waitForTimeout(450);
-  const xrState = await page.evaluate(() => ({
-    mode: window.__ULG_ROADRASH__.webxr.getMode(),
-    cam: window.__ULG_ROADRASH__.cameraMode
-  }));
+  const xrState = await page.evaluate(() => {
+    const dash = document.querySelector('#rash-dash')?.getBoundingClientRect();
+    const pos = document.querySelector('#dash-pos')?.getBoundingClientRect();
+    return {
+      mode: window.__ULG_ROADRASH__.webxr.getMode(),
+      cam: window.__ULG_ROADRASH__.cameraMode,
+      dashRight: dash ? dash.right : 9999,
+      halfW: window.innerWidth * 0.5,
+      posHeight: pos ? pos.height : 999
+    };
+  });
   expect(xrState.mode).toBe('stereo-preview');
   expect(xrState.cam).toBe('cockpit');
+  expect(xrState.dashRight).toBeLessThanOrEqual(xrState.halfW + 4);
+  expect(xrState.posHeight).toBeLessThan(28);
   await page.screenshot({ path: 'test-results/roadrash-05-sbs-stereo.png' });
   await page.evaluate(() => window.__ULG_ROADRASH__.webxr.setStereoPreview(false));
   await page.waitForTimeout(200);

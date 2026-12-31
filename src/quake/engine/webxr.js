@@ -135,18 +135,31 @@ export function XR_Init( scene ) {
 		let activeXrSession = null;
 		renderer.xr.addEventListener( 'sessionstart', function () {
 
-			activeXrSession = renderer.xr.getSession?.() || null;
+			const startedSession = renderer.xr.getSession?.() || null;
+			activeXrSession = startedSession;
 			xrSessionActive = true;
 
 			// Scale scene to meters so it matches XR coordinate space
 			if ( _scene != null ) _scene.scale.setScalar( 1 / XR_SCALE );
 
+			if ( startedSession && typeof startedSession.addEventListener === 'function' ) {
+
+				startedSession.addEventListener( 'end', function () {
+
+					if ( activeXrSession !== startedSession ) return;
+					activeXrSession = null;
+					xrSessionActive = false;
+					if ( _scene != null ) _scene.scale.setScalar( 1 );
+
+				}, { once: true } );
+
+			}
+
 		} );
 
 		renderer.xr.addEventListener( 'sessionend', function () {
 
-			const cur = renderer.xr.getSession?.() || null;
-			if ( cur && cur !== activeXrSession ) return;
+			if ( renderer.xr.getSession?.() ) return;
 			activeXrSession = null;
 			xrSessionActive = false;
 

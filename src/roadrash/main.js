@@ -35,6 +35,14 @@ async function main() {
   const visorBtn = document.getElementById('btn-visor');
   const camBtn = document.getElementById('btn-cam');
   const emScaleEl = document.getElementById('em-scale');
+  const emScaleTitleEl = document.getElementById('em-scale-title');
+  const emScaleTicksEl = document.getElementById('em-scale-ticks');
+  const EM_SCALE_META = {
+    ir: { title: 'FLIR LWIR · 8–14 µm', ticks: ['1800 K', '900 K', '290 K'] },
+    uv: { title: 'UV FLUOR · 200–380 nm', ticks: ['HI', 'MID', 'LO'] },
+    xray: { title: 'X-RAY · 0.01–10 nm', ticks: ['DENSE', 'MED', 'AIR'] },
+    radio: { title: 'RF RADAR · 1–30 GHz', ticks: ['METAL', 'LOSSY', 'FREE'] }
+  };
   const audioBtn = document.getElementById('btn-audio');
   const garageModal = document.getElementById('rash-garage');
   const garageBody = document.getElementById('garage-body');
@@ -153,7 +161,14 @@ async function main() {
     overlay?.setEmSensorPreset?.(k);
     renderer3d?.setVisorMode?.(k);
     if (visorBtn) visorBtn.textContent = `Visor: ${k.toUpperCase()}`;
-    if (emScaleEl) emScaleEl.classList.toggle('hidden', k === 'vis');
+    if (emScaleEl) {
+      emScaleEl.classList.toggle('hidden', k === 'vis');
+      const meta = EM_SCALE_META[k];
+      if (meta && emScaleTitleEl) emScaleTitleEl.textContent = meta.title;
+      if (meta && emScaleTicksEl) {
+        emScaleTicksEl.innerHTML = meta.ticks.map((t) => `<span>${t}</span>`).join('');
+      }
+    }
     if (renderer3d?.renderer?.domElement) {
       renderer3d.renderer.domElement.style.filter = 'none';
     }
@@ -288,15 +303,30 @@ async function main() {
 
   const keys = new Set();
   const isFormEl = (el) => el && ['SELECT', 'INPUT', 'TEXTAREA', 'BUTTON'].includes(el.tagName);
+  const modalOpen = () => Boolean(
+    (garageModal && !garageModal.classList.contains('hidden')) ||
+    (finishModal && !finishModal.classList.contains('hidden'))
+  );
+  window.addEventListener('blur', () => keys.clear());
   window.addEventListener('keydown', (e) => {
     if (isFormEl(e.target) || isFormEl(document.activeElement)) return;
+    if (e.code === 'Escape' && garageModal && !garageModal.classList.contains('hidden')) {
+      garageModal.classList.add('hidden');
+      return;
+    }
+    if (e.code === 'KeyG' && (!finishModal || finishModal.classList.contains('hidden'))) {
+      garageModal?.classList.toggle('hidden');
+      keys.clear();
+      renderGarage();
+      return;
+    }
+    if (modalOpen()) return;
     keys.add(e.code);
     if (e.code === 'Space') { e.preventDefault(); sim?.triggerAttack(); }
     if (e.code === 'KeyK') sim?.triggerKick();
     if (e.code === 'KeyV') cycleVisor();
     if (e.code === 'KeyC') setCameraMode(state.cameraMode === 'cockpit' ? 'chase' : 'cockpit');
     if (e.code === 'KeyM') toggleAudio();
-    if (e.code === 'KeyG') { garageModal?.classList.toggle('hidden'); renderGarage(); }
   });
   window.addEventListener('keyup', (e) => keys.delete(e.code));
   window.addEventListener('mousedown', (e) => {
@@ -389,7 +419,7 @@ async function main() {
     if (keys.has('KeyA') || keys.has('ArrowLeft')) steer -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) steer += 1;
     steer = Math.max(-1, Math.min(1, steer));
-    const nitro = keys.has('ShiftLeft') || keys.has('ShiftRight') || autoNitroTimer > 0 || Boolean(xrIn.gripRight || xrIn.jump);
+    const nitro = keys.has('ShiftLeft') || keys.has('ShiftRight') || autoNitroTimer > 0 || Boolean(xrIn.gripRight);
 
     sim.step(dt, { throttle, brake, steer, nitro });
     const camPose = renderer3d.render(dt, { xrMode: xrManager.getMode(), ipdM: xrManager.ipdM });
@@ -401,13 +431,14 @@ async function main() {
       if (curGear > lastGear) audio.playGearShift();
       lastGear = curGear;
     }
+    const raceEnded = Boolean(sim.player.finished || sim.player.busted || sim.player.wrecked);
     audio.update({
-      speedMs: sim.player.speedMs,
+      speedMs: raceEnded ? 0 : sim.player.speedMs,
       gear: curGear,
-      rpmPct: Math.min(100, ((sim.player.speedMs % 16) / 16) * 85 + (nitro ? 15 : 0)),
-      nitroActive: Boolean(sim.player.nitroActive),
+      rpmPct: raceEnded ? 0 : Math.min(100, ((sim.player.speedMs % 13) / 13) * 85 + (nitro ? 15 : 0)),
+      nitroActive: !raceEnded && Boolean(sim.player.nitroActive),
       wipeout: sim.player.wipeoutTimer > 0,
-      copDistM: Math.abs(sim.cop.s - sim.player.s),
+      copDistM: raceEnded ? 999 : Math.abs(sim.cop.s - sim.player.s),
       dtS: dt
     });
     if ((sim.player.busted || sim.player.wrecked || sim.player.finished) && !state.finishState) {

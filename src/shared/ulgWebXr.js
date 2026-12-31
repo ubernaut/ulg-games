@@ -83,7 +83,7 @@ export function createUlgWebXrManager({
   let buttonEl = null;
   let sessionEpoch = 0;
   let enteringPromise = null;
-  const safeIpdM = Number.isFinite(ipdM) && ipdM >= 0 ? ipdM : DEFAULT_IPD_M;
+  const safeIpdM = Number.isFinite(ipdM) && ipdM >= 0 ? Math.min(0.25, ipdM) : DEFAULT_IPD_M;
   let disposed = false;
   const endedSessions = new WeakSet();
 
@@ -132,6 +132,7 @@ export function createUlgWebXrManager({
   function setStereoPreview(active) {
     if (xrState === 'immersive-vr') return xrState;
     sessionEpoch += 1;
+    enteringPromise = null;
     xrState = active ? 'stereo-preview' : 'flat';
     emitState();
     return xrState;

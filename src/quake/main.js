@@ -322,35 +322,30 @@ async function main() {
 
     const xrSlot = document.getElementById('xr-btn-slot');
     const wireXrManager = async (targetRenderer) => {
+      const syncStereoUi = (m) => {
+        const hmdActive = m === 'immersive-vr' || isXRActive();
+        const sbsOn = m === 'stereo-preview' && !hmdActive;
+        setSbsStereoActive(sbsOn);
+        document.body.classList.toggle('quake-stereo', sbsOn);
+        if (overlay?.overlayCanvas) {
+          overlay.overlayCanvas.style.display = hmdActive ? 'none' : 'block';
+        }
+      };
       const mgr = createUlgWebXrManager({
         mode: 'three-webgl',
         renderer: targetRenderer,
-        onSessionChange: () => {
-          const hmdActive = mgr.getMode() === 'immersive-vr' || isXRActive();
-          setSbsStereoActive(mgr.getMode() === 'stereo-preview' && !hmdActive);
-          if (overlay?.overlayCanvas) {
-            overlay.overlayCanvas.style.display = hmdActive ? 'none' : 'block';
-          }
-        }
+        onSessionChange: () => syncStereoUi(mgr.getMode())
       });
       setSbsIpdM(mgr.ipdM);
       await mgr.probeSupport();
-      const hmdActiveInit = mgr.getMode() === 'immersive-vr' || isXRActive();
-      setSbsStereoActive(mgr.getMode() === 'stereo-preview' && !hmdActiveInit);
-      if (overlay?.overlayCanvas) {
-        overlay.overlayCanvas.style.display = hmdActiveInit ? 'none' : 'block';
-      }
+      syncStereoUi(mgr.getMode());
       if (xrSlot) mgr.mountVrButton(xrSlot);
       state.webxr = {
         getMode: () => mgr.getMode(),
         isStereoActive: () => mgr.isStereoActive(),
         setStereoPreview: (v) => {
           const m = mgr.setStereoPreview(v);
-          const hmdActive = m === 'immersive-vr' || isXRActive();
-          setSbsStereoActive(m === 'stereo-preview' && !hmdActive);
-          if (overlay?.overlayCanvas) {
-            overlay.overlayCanvas.style.display = hmdActive ? 'none' : 'block';
-          }
+          syncStereoUi(m);
           return m;
         },
         toggleVr: () => mgr.toggleVr(),

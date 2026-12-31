@@ -291,3 +291,42 @@ canvas {
   background: linear-gradient(90deg, #ef4444, #fbbf24 55%, #4ade80);
   transition: width 0.1s linear;
 }
+
+#quake-sbs-divider {
+  display: none;
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-1px);
+  background: rgba(15, 23, 42, 0.88);
+  box-shadow: 0 0 0 1px rgba(251, 146, 60, 0.3);
+  z-index: 26;
+  pointer-events: none;
+}
+
+body.quake-stereo #quake-sbs-divider { display: block; }
+body.quake-stereo #quake-lock-hint,
+body.quake-stereo .fb-lock-hint,
+body.quake-stereo #mat-scanner,
+body.quake-stereo .em-scale,
+body.quake-stereo .fb-banner { display: none !important; }
+body.quake-stereo #ulg-hud {
+  width: 168px;
+  top: 8px;
+  right: 8px;
+}
+body.quake-stereo #ulg-hud .hud-section:not(.hud-actions),
+body.quake-stereo #ulg-hud #map-select,
+body.quake-stereo #ulg-hud .hud-btn-row:not(#xr-btn-slot) { display: none; }
+body.quake-stereo #ulg-hud .hud-body { padding: 6px 8px; gap: 4px; }
+body.quake-stereo #xr-btn-slot { grid-template-columns: 1fr; }
+body.quake-stereo .fb-crosshair { left: 25% !important; }
+body.quake-stereo .fb-crosshair::after {
+  content: '+';
+  position: fixed;
+  left: 50vw;
+  top: 0;
+  transform: translateX(-50%);
+}

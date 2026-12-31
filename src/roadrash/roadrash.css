@@ -46,31 +46,31 @@ body.rash-booting #rash-labels {
 }
 body.rash-stereo #rash-sbs-divider { display: block; }
 body.rash-stereo #rash-hint,
-body.rash-stereo #rash-labels { display: none; }
+body.rash-stereo #rash-labels,
+body.rash-stereo .em-scale,
+body.rash-stereo .rash-radar-wrap { display: none; }
 body.rash-stereo .rash-hud {
-  width: 210px;
+  width: 168px;
   top: 8px;
   right: 8px;
   opacity: 0.92;
 }
-body.rash-stereo .rash-radar-wrap {
-  left: 8px;
-  top: auto;
-  bottom: 10px;
-  transform: none;
-  padding: 4px;
-}
-body.rash-stereo #rash-radar {
-  width: 48px;
-  height: 120px;
-}
+body.rash-stereo .rash-hud .hud-section:not(.hud-actions),
+body.rash-stereo #track-select,
+body.rash-stereo .rash-hud .hud-btn-row { display: none; }
+body.rash-stereo .rash-hud .hud-body { padding: 6px 8px; gap: 4px; }
 body.rash-stereo .rash-dash {
-  grid-template-columns: 74px 132px 130px 76px;
-  gap: 5px;
-  padding: 5px 8px;
+  left: 25%;
+  width: min(410px, 47vw);
+  grid-template-columns: 78px 114px 104px 82px;
+  gap: 4px;
+  padding: 5px 6px;
   bottom: 6px;
 }
-body.rash-stereo .dash-speed-num span { font-size: 20px; }
+body.rash-stereo .dash-cell { padding: 2px 4px; }
+body.rash-stereo .dash-v { font-size: 13.5px; white-space: nowrap; }
+body.rash-stereo .dash-weapon { font-size: 11px; white-space: nowrap; }
+body.rash-stereo .dash-speed-num span { font-size: 18px; }
 
 .em-scale {
   position: fixed;

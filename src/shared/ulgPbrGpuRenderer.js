@@ -1357,7 +1357,18 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     ensureRenderTargets(w, h);
     if (emSensorPreset !== null) setEmSensorPreset(emSensorPreset);
     const emVec = packEmSensorUniformVec4(curEmState);
-    const validVp = Array.isArray(viewport) && viewport.length === 4 && viewport.every(Number.isFinite);
+    const validVp = Boolean(
+      viewport &&
+      viewport.length === 4 &&
+      Number.isFinite(viewport[0]) &&
+      Number.isFinite(viewport[1]) &&
+      Number.isFinite(viewport[2]) &&
+      Number.isFinite(viewport[3]) &&
+      viewport[0] < w &&
+      viewport[1] < h &&
+      viewport[2] > 0 &&
+      viewport[3] > 0
+    );
     const vx = validVp ? Math.min(w - 1, Math.max(0, Math.floor(viewport[0]))) : 0;
     const vy = validVp ? Math.min(h - 1, Math.max(0, Math.floor(viewport[1]))) : 0;
     const vw = validVp ? Math.max(1, Math.min(w - vx, Math.floor(viewport[2]))) : w;

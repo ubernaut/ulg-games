@@ -148,6 +148,22 @@ test('ULG-Quake Gothic Slipgate Fallback Arena (?fallback=1) renders procedural 
   expect(fb.propsStats.detonatedProps).toBeGreaterThanOrEqual(1);
   await page.screenshot({ path: 'test-results/quake-05-fallback-arena.png' });
 
+  await page.evaluate(() => window.__ULG_QUAKE__.webxr.setStereoPreview(true));
+  await page.waitForTimeout(300);
+  const fbXr = await page.evaluate(() => ({
+    mode: window.__ULG_QUAKE__.webxr.getMode(),
+    stereoCls: document.body.classList.contains('quake-stereo')
+  }));
+  expect(fbXr.mode).toBe('stereo-preview');
+  expect(fbXr.stereoCls).toBe(true);
+  await page.screenshot({ path: 'test-results/quake-05b-fallback-sbs.png' });
+  await page.evaluate(() => {
+    window.__ULG_QUAKE__.resetTerrain?.();
+    window.__ULG_QUAKE__.webxr.setStereoPreview(false);
+  });
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => document.body.classList.contains('quake-stereo'))).toBe(false);
+
   expect(pageErrors, `pageErrors: ${pageErrors.join('\n')}`).toEqual([]);
   const fatalConsole = consoleErrors.filter((e) => !e.includes('favicon') && !e.includes('AudioContext'));
   expect(fatalConsole, `consoleErrors: ${fatalConsole.join('\n')}`).toEqual([]);

@@ -12,12 +12,12 @@ one task in that task's `Acceptance checks` section.
 - ICC executable verification gates (`architecture-verify`, `test-execution-oracle`, `completion-oracle --target ulg-games-suite`, `production-audit`, `guard-diff`, `gate-semantics-audit`, `find-stubbed-prod-paths`) and a read-only adversarial subagent audit run after each loop deploy.
 - External repositories (`/home/cos/projects/ulg`, `/home/cos/projects/peercompute`) and user-owned `plan/plan.md` remain unmodified.
 
-## Latest baseline run (2026-12-30, Loop 6)
+## Latest baseline run (2026-12-30, Loop 7)
 
-- `npm test`: **35/35 passed** (`671 ms`, includes Fortress `(12,10,18)` aquifer intake & non-duplication test and Road Rash staggered start / upgrade persistence / wrecked lock / air gravity / traffic wrap test).
-- `npm run build`: **passed** (`vite v8.4.6`, `536 ms`).
-- `npm run test:e2e`: **10/10 passed** (`1.8m`, `0` errors; includes Road Rash real GLSL IR check + cockpit SBS stereo `roadrash-05-sbs-stereo.png`).
-- `npm run test:videocap`: **4/4 passed** (`58.2s`, `0` errors; Road Rash `alphaMode: 'premultiplied'` catch fixed & re-recorded `12.8s`, all 4 Loop 6 videos visually verified via `read_file`).
+- `npm test`: **37/37 passed** (`693 ms`, includes Road Rash finish-order tie-break / wipeout-finish / `s=249` wrap / wrecked-buy guard / cop cap test, and WebXR `setStereoPreview` `enteringPromise` clear + `ipdM <= 0.25` clamp test).
+- `npm run build`: **passed** (`vite v8.4.6`, `606 ms`).
+- `npm run test:e2e`: **10/10 passed** (`1.9m`, `0` errors; includes Road Rash dynamic `#em-scale`, left-eye docked stereo dash & single-line `#dash-pos`, plus Quake fallback `body.quake-stereo` + `resetArena()`).
+- `npm run test:videocap`: **4/4 passed** (`1.0m`, `0` errors; all 4 Loop 7 WebMs + 4 key PNGs visually verified via `read_file`).
 
 ## Special environments or fixtures
 

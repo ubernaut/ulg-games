@@ -210,3 +210,31 @@ Build three demo games using the `ulg2` branch of ULG:
   - `roadrash-loop.webm` (12.9s) + `roadrash-04-thermal-visor.png` + `roadrash-05-sbs-stereo.png`: First capture caught opaque black overlay (`configureCanvas` defaulted to `opaque`); restored `alphaMode: 'premultiplied'`. Final capture shows zero boot flash (`00:00`), staggered mid-pack start (`00:01`, `00:06`), real GLSL LWIR IR (`820 K` exhausts, `640 K` engine, `660 K` taillights, `560-720 K` car hoods/lights, `3134 K` sparks), and crisp handlebar-cockpit SBS stereo (`00:08-00:09`) with 2px center divider. Follow-ups queued for Loop 7: remove extra `1/2.2` gamma lift in `EM_THERMAL_FRAG`, raise cockpit camera / lower windscreen opacity, widen `#dash-pos` in `body.rash-stereo` (`12 / 12` wrap).
   - `fortress-loop.webm` (20.4s): Full-width `Stereo VR` button, zero left-panel bubble clip, crisp stacked bubbles, clean SBS diorama (`00:14-00:15`).
   - `voxelcraft-loop.webm` (13.3s) & `quake-loop.webm` (13.6s): Zero regressions.
+
+### Loop 6 Adversarial Audit Summary (`62cff14`, read-only research subagent)
+
+- Caught **3 P0 bugs**, **15 P1 bugs**, and **10 P2 items** (all Quake/Rash/Shared P0 & P1s fixed in Loop 7; Fortress/Craft residuals queued in Loop 8):
+  - P0 #1: `ulgQuakeFallbackArena.js` used `isStereoActive()` + `rAF` (freezes & double-splits in real `immersive-vr`).
+  - P0 #2: `roadPhysics.js` clamped `s` let last-place finisher win P1 and wipeout across finish line get busted by cop.
+  - P0 #3: `roadPhysics.js` hardcoded `±180` traffic wrap could teleport oncoming cars 21 m ahead at `s ≈ 249`.
+  - P1 #4–#18: `EM_THERMAL_FRAG` double gamma lift, wheel `Group` thermal tags ignored, opaque thermal windscreen, cockpit wheelie/lean clip, stereo preview roll/FOV zoom, HMD rig offset/pitch, `body.rash-stereo` seam-straddling HUD / wrapped `#dash-pos`, `roadOverlay` domain mismatch & `+Z` bursts, VR Button A double-binding (`jump` + `buttonA`), cop `72 m/s` cap, fallback incomplete `resetArena()`, fallback/Quake SBS seam-straddling HUD & `20%` clip vs `66 px` bar, fractional-DPR split mismatch, delayed Quake `sessionend` clobber, and `setStereoPreview` leaving `enteringPromise` non-null.
+
+## 2026-12-30 — Loop 7: ULG-Quake & ULG-Rash Audit Shortfalls Remediation
+
+### Changes
+
+- **Shared (`ulgWebXr.js`, `ulgPbrGpuRenderer.js`):** Clamped `safeIpdM` to `[0, 0.25]`, cleared `enteringPromise = null` in `setStereoPreview()`, and validated `viewport` for both Arrays and TypedArrays with bounds check (`x < w`, `y < h`, `> 0`).
+- **ULG-Rash (`roadPhysics.js`, `roadRenderer.js`, `roadOverlay.js`, `roadrash.html`, `roadrash.css`, `roadrash/main.js`):** Added `finishOrderCounter` tie-break + `markPlayerFinished()` priority in wipeout branch before cop bust, explicit `>= 220 m` traffic wrap clearance, `copTargetSpd <= 60 m/s` & `15 m` bust distance, `buyUpgrade()` wrecked/busted guard & incremental bonuses, `yAir < 1.35` melee/side collision, stamina regen, duplicate `car_crash` guard, `% 13` RPM cadence, removed `EM_THERMAL_FRAG` `1/2.2` double-gamma lift, inherited wheel thermal tags, translucent thermal windscreen (`alpha: 0.26`) & clearer PBR glass (`0.34`), `playerRig.root.localToWorld()` cockpit eye, zero roll & locked `72°` FOV in stereo, HMD rig offset/pitch, Pacific ocean join (`minTrackX - 2080, y = -3.5`), 1:1 `36×16×36` `roadOverlay` domain with spawn-initialized `anchorWorld` & `-lastPlayerFwd` burst velocities, VR Button A decoupled from nitro, left-eye docked `body.rash-stereo` dash (`12 / 12` single-line, compact right-eye `Exit Stereo VR`), dynamic `#em-scale` header/ticks (`1800 K` LWIR), `blur` key clear, modal key guard, and post-race audio silence.
+- **ULG-Quake (`ulgQuakeFallbackArena.js`, `engine/webxr.js`, `engine/gl_rmain.js`, `ulgQuakeOverlay.js`, `quake.html`, `quake.css`, `quake/main.js`):** Switched fallback arena to `renderer.setAnimationLoop(tick)` + strict `xrMode === 'stereo-preview'` SBS gate, completed `resetArena()` (angles, recoil, muzzle, timers, keys, weapon 2, decals/vfx, terrain, recenter), pulled SBS weapon viewmodel to `z = -18.5`, added dry-fire `ammo <= 0` guard + `blur`/`mousedown`/`wheel` cleanup, attached per-session `'end'` listener directly on `startedSession`, matched `gl_rmain.js` split to backing-store pixels (`halfW / dpr`), added `clipBottomHudPx: 66` for fallback status bar, and added `body.quake-stereo` (`#quake-sbs-divider`, hidden hints/scanner/scale/banner, compact `#ulg-hud`, mirrored per-eye `.fb-crosshair`).
+- **Tests:** Added Loop 7 Road Rash tie-break/wipeout-win/wrap/wrecked-buy/cop-cap test (`roadrash.test.mjs`), WebXR `setStereoPreview`/`ipdM` test (`ulgWebXr.test.mjs`), Road Rash `#em-scale` & left-eye stereo dash E2E checks (`roadrash.e2e.mjs`), and Quake fallback `body.quake-stereo` + `resetArena()` E2E check (`quake.e2e.mjs`).
+
+### Verification
+
+- `npm test`: **37/37 passed** (`693 ms`).
+- `npm run build`: **passed** (`vite v8.4.6`, `606 ms`).
+- `npm run test:e2e`: **10/10 passed** (`1.9m`, `0` errors).
+- `npm run test:videocap`: **4/4 passed** (`1.0m`, `0` errors). All 4 Loop 7 WebMs + 4 key PNGs visually verified via `read_file`:
+  - `roadrash-04-thermal-visor.png` & `roadrash-loop.webm` (`00:08`): Deep midnight-navy LWIR sky (`#060924`) & dark indigo asphalt, blazing magenta-crimson exhausts/engine/headlights, crisp `528 K` sparks, `1800 K / 900 K / 290 K` legend — zero wash!
+  - `roadrash-05-sbs-stereo.png` & `roadrash-loop.webm` (`00:09`): `.rash-dash` cleanly docked inside left eye (`12 / 12` single-line, zero seam straddling), minimal right-eye `Exit Stereo VR`, transparent windscreen with clear highway sightline, crisp 2 px divider.
+  - `quake-04b-sbs-stereo.png` & `quake-05b-fallback-sbs.png`: Crisp full Quake & Slipgate Arena SBS stereo with 2 px center divider, mirrored per-eye `+` crosshair, hidden hints/banners, synced MPM debris in both eyes, clean 66 px fallback status bar.
+  - `fortress-loop.webm` (22.3s) & `voxelcraft-loop.webm` (13.2s): Zero regressions.
