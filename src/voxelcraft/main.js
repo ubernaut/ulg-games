@@ -192,19 +192,21 @@ async function main() {
         const row = document.createElement('div');
         row.className = 'drawer-item';
         const inStr = rec.inputs.map((i) => `${i.qty} ${i.key}`).join(' + ');
+        const tooCold = fTemp < rec.minTempK;
         row.innerHTML =
           `<div class="drawer-item-info">` +
             `<div><strong>${rec.label}</strong></div>` +
             `<div class="drawer-eq">${rec.equation}</div>` +
-            `<div class="drawer-meta">${rec.minTempK.toFixed(0)} K · In: ${inStr}${rec.isExothermic ? ' · EXO' : ''}</div>` +
+            `<div class="drawer-meta">${rec.minTempK.toFixed(0)} K · In: ${inStr}${tooCold ? ' · COLD' : ''}${rec.isExothermic ? ' · EXO' : ''}</div>` +
           `</div>`;
         const b = document.createElement('button');
         b.className = 'drawer-btn';
         b.type = 'button';
-        b.textContent = rec.spawnThermite ? 'Ignite' : 'Smelt';
-        b.disabled = !rec.canSmelt;
+        b.textContent = tooCold ? `Need ${rec.minTempK.toFixed(0)} K` : (rec.spawnThermite ? 'Ignite' : 'Smelt');
+        b.disabled = !rec.canSmelt || tooCold;
         b.addEventListener('click', () => {
-          physics.smeltRecipe(rec.id);
+          const res = physics.smeltRecipe(rec.id);
+          if (res?.ok) audio.playSmelt();
           renderHotbar();
           renderForgeDrawer();
         });
@@ -291,7 +293,7 @@ async function main() {
     state.setTimeOfDay = setTimeOfDay;
     state.smeltRecipe = (id) => {
       const r = physics.smeltRecipe(id);
-      if (r) audio.playSmelt();
+      if (r?.ok) audio.playSmelt();
       renderHotbar();
       if (!drawerEl.classList.contains('hidden')) renderForgeDrawer();
       return r;
@@ -464,6 +466,7 @@ async function main() {
     let lastXrJump = false;
     let lastXrGrip = false;
     let lastXrVisor = false;
+    let hadXrMove = false;
     let hudRevealed = false;
 
     const frame = () => {
@@ -472,9 +475,14 @@ async function main() {
       lastT = now;
 
       const xrIn = xrManager.pollInput(dt);
-      if (xrIn.activeSources > 0 || xrManager.isStereoActive()) {
+      const sbsPreview = xrManager.getMode() === 'stereo-preview';
+      if (xrIn.activeSources > 0 || sbsPreview) {
         if (xrIn.moveX !== 0 || xrIn.moveY !== 0) {
           controller.setTouchMove({ x: xrIn.moveX, y: xrIn.moveY });
+          hadXrMove = true;
+        } else if (hadXrMove) {
+          controller.setTouchMove({ x: 0, y: 0 });
+          hadXrMove = false;
         }
         if (xrIn.snapTurnRad !== 0) {
           controller.state.yaw += xrIn.snapTurnRad;
@@ -487,6 +495,9 @@ async function main() {
           renderHotbar();
         }
         if (xrIn.buttonB && !lastXrVisor) cycleVisor();
+      } else if (hadXrMove) {
+        controller.setTouchMove({ x: 0, y: 0 });
+        hadXrMove = false;
       }
       lastXrFire = xrIn.fire;
       lastXrAlt = xrIn.altFire;
@@ -532,7 +543,7 @@ async function main() {
         targetHit: hit,
         equippedPickKey: physics.inventory.pickaxe.matKey,
         swingPhase: swingTimer > 0 ? (1 - swingTimer / 0.28) : 0,
-        stereoActive: xrManager.isStereoActive(),
+        stereoActive: sbsPreview,
         ipdM: xrManager.ipdM
       });
 

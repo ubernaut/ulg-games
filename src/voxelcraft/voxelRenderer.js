@@ -214,12 +214,15 @@ export function createVoxelRenderer(device, format, world, physics) {
     ];
     const pVerts = [];
     const pIdx = [];
+    const viewAspect = stereoActive && width >= 2
+      ? Math.max(0.25, Math.floor(width * 0.5) / Math.max(1, height))
+      : (width / Math.max(1, height));
     const swing = Math.sin(swingPhase * Math.PI) * 0.12;
     const woodIdx = world.ids.wood - 1;
     const headIdx = world.bank.getMaterialInfo(equippedPickKey).index;
-    const ox = 0.28 - swing * 0.44;
-    const oy = -0.21 - swing * 0.28 + Math.sin(timeS * 2.1) * 0.005;
-    const oz = 0.46 - swing * 0.18;
+    const ox = Math.min(0.26, 0.19 * viewAspect) - swing * 0.36;
+    const oy = -0.20 - swing * 0.28 + Math.sin(timeS * 2.1) * 0.005;
+    const oz = 0.44 - swing * 0.16;
     pushCamBox(pVerts, pIdx, eyePos, right, up, f, ox, oy, oz, 0.029, 0.23, 0.029, woodIdx);
     pushCamBox(pVerts, pIdx, eyePos, right, up, f, ox - 0.024, oy + 0.10, oz + 0.02, 0.17, 0.034, 0.034, headIdx);
     pushCamBox(pVerts, pIdx, eyePos, right, up, f, ox - 0.088, oy + 0.076, oz + 0.032, 0.036, 0.058, 0.032, headIdx);

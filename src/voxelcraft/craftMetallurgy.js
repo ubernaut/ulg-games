@@ -31,7 +31,7 @@ export function buildSmeltingRecipes() {
     Object.freeze({
       id: 'smelt_iron',
       label: 'Smelt Iron',
-      equation: '2 Fe2O3 + 3 C -> 4 Fe + 3 CO2',
+      equation: 'Fe2O3 + 3/2 C -> 2 Fe + 3/2 CO2',
       minTempK: 1150,
       inputs: Object.freeze([{ key: 'Fe2O3', qty: 2 }, { key: 'C', qty: 1 }]),
       outputs: Object.freeze([{ key: 'Fe', qty: 2 }]),
@@ -57,7 +57,7 @@ export function buildSmeltingRecipes() {
       label: 'Acheson SiC',
       equation: 'SiO2 + 3 C -> SiC + 2 CO',
       minTempK: 1800,
-      inputs: Object.freeze([{ key: 'SiO2', qty: 1 }, { key: 'C', qty: 2 }]),
+      inputs: Object.freeze([{ key: 'SiO2', qty: 1 }, { key: 'C', qty: 3 }]),
       outputs: Object.freeze([{ key: 'SiC', qty: 1 }]),
       enthalpyJKg: 0,
       isExothermic: false,
@@ -97,7 +97,7 @@ export function buildSmeltingRecipes() {
       inputs: Object.freeze([{ key: 'C', qty: 2 }, { key: 'H2O', qty: 1 }]),
       outputs: Object.freeze([{ key: 'C8H18', qty: 2 }]),
       enthalpyJKg: fuelEnthalpy,
-      isExothermic: true,
+      isExothermic: false,
       vitrifiedOutput: false,
       spawnThermite: false
     }),

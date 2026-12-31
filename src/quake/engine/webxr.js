@@ -26,7 +26,9 @@ const _aimForward = new THREE.Vector3();
 let xrSessionActive = false;
 let sbsStereoActive = false;
 let sbsIpdM = 0.064;
+let xrListenersBound = false;
 let xrRig = null; // THREE.Group — NOT in scene, positioned at vieworg/XR_SCALE each frame
+const virtualXrMove = { x: 0, y: 0 };
 let controllerRight = null; // right controller targetRay (pointer) space
 let _scene = null; // scene reference for scale toggling
 
@@ -74,6 +76,19 @@ export function getSbsIpdM() {
 
 }
 
+export function setVirtualXrMove( mx, my ) {
+
+	virtualXrMove.x = Number.isFinite( mx ) ? mx : 0;
+	virtualXrMove.y = Number.isFinite( my ) ? my : 0;
+
+}
+
+export function getVirtualXrMove() {
+
+	return virtualXrMove;
+
+}
+
 export function getXRRig() {
 
 	return xrRig;
@@ -113,28 +128,29 @@ export function XR_Init( scene ) {
 	controllerRight = renderer.xr.getController( 1 );
 	xrRig.add( controllerRight );
 
-	// Session lifecycle
-	renderer.xr.addEventListener( 'sessionstart', function () {
+	// Session lifecycle owned by createUlgWebXrManager; bind listeners once
+	if ( ! xrListenersBound ) {
 
-		xrSessionActive = true;
+		xrListenersBound = true;
+		renderer.xr.addEventListener( 'sessionstart', function () {
 
-		// Scale scene to meters so it matches XR coordinate space
-		if ( _scene != null ) _scene.scale.setScalar( 1 / XR_SCALE );
+			xrSessionActive = true;
 
-	} );
+			// Scale scene to meters so it matches XR coordinate space
+			if ( _scene != null ) _scene.scale.setScalar( 1 / XR_SCALE );
 
-	renderer.xr.addEventListener( 'sessionend', function () {
+		} );
 
-		xrSessionActive = false;
+		renderer.xr.addEventListener( 'sessionend', function () {
 
-		// Restore scene scale for non-XR rendering
-		if ( _scene != null ) _scene.scale.setScalar( 1 );
+			xrSessionActive = false;
 
-		_offerSession();
+			// Restore scene scale for non-XR rendering
+			if ( _scene != null ) _scene.scale.setScalar( 1 );
 
-	} );
+		} );
 
-	_offerSession();
+	}
 
 }
 

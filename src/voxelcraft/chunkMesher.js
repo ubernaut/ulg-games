@@ -122,8 +122,8 @@ export function buildChunkGeometry(world, cx, cz, { maxY = WORLD_SIZE_Y } = {}) 
           if (trans && nb !== 0 && !nbTrans) continue;
 
           const baseV = targetV.length / SOLID_VERTEX_FLOATS;
-          const aboveIsWater = y + 1 < yLimit && world.getMat(x, y + 1, z) === waterId;
-          const yDrop = (mId === waterId && !isGlass && !aboveIsWater) ? -0.14 : 0.0;
+          const aboveIsLiquidWater = y + 1 < yLimit && world.getMat(x, y + 1, z) === waterId && world.getTemp(x, y + 1, z) >= 273.15;
+          const yDrop = (trans && mId === waterId && !isGlass && !aboveIsLiquidWater) ? -0.14 : 0.0;
           let surfaceTag = 0;
           if (!trans) {
             const dmg = world.getDamage?.(x, y, z) || 0;

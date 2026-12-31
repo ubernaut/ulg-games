@@ -136,3 +136,29 @@ test('PeerCompute prompt builder, nested-JSON speech sanitizer, GoalPlan & Resid
   }, { worldId: 'ulg-fortress-m4' });
   assert.equal(profile.name, 'Urist Stonebreaker');
 });
+
+test('Fortress Loop 5: lateral water spread conserves volume away from aquifer intake', () => {
+  const w = createFortressWorld({ seed: 9001 });
+  // Clear an isolated flat pocket far from aquifer intake (34, 12, 20)
+  for (let x = 2; x <= 6; x += 1) {
+    for (let z = 2; z <= 6; z += 1) {
+      w.setVoxel(x, 19, z, w.ids.granite, 293.15);
+      w.setVoxel(x, 20, z, 0, 293.15);
+    }
+  }
+  w.setVoxel(4, 20, 4, w.ids.water, 288.0);
+  const countPocketWater = () => {
+    let n = 0;
+    for (let x = 2; x <= 6; x += 1) {
+      for (let z = 2; z <= 6; z += 1) {
+        if (w.getMat(x, 20, z) === w.ids.water) n += 1;
+      }
+    }
+    return n;
+  };
+  const before = countPocketWater();
+  w.stepFortressFluids(null, { maxUpdates: 200 });
+  const after = countPocketWater();
+  assert.equal(before, 1);
+  assert.ok(after <= before, `water duplicated laterally in pocket: before=${before}, after=${after}`);
+});

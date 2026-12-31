@@ -28,7 +28,7 @@ import {
 } from './touch.js';
 import { M_TouchInput } from './menu.js';
 import { S_UnlockAudio } from './snd_dma.js';
-import { isXRActive, XR_PollInput, xrInput } from './webxr.js';
+import { isXRActive, XR_PollInput, xrInput, getVirtualXrMove } from './webxr.js';
 
 /*
 ===========================================================================
@@ -877,9 +877,16 @@ export function IN_Move( cmd ) {
 
 	}
 
-	// Standard Gamepad API input (non-XR)
+	// Standard Gamepad API input + stereo-preview virtual XR move (non-XR, uses real BSP collision)
 	if ( ! isXRActive() ) {
 
+		const vm = getVirtualXrMove();
+		if ( vm.x !== 0 || vm.y !== 0 ) {
+
+			cmd.forwardmove += cl_forwardspeed.value * vm.y;
+			cmd.sidemove += cl_sidespeed.value * vm.x;
+
+		}
 		GP_Poll( cmd );
 
 	}

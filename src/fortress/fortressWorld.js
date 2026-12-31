@@ -403,9 +403,9 @@ export function createFortressWorld({ seed = 9001 } = {}) {
           const [dx, dz] = dirs4[(start + k) & 3];
           const nx = x + dx, nz = z + dz;
           if (!inBounds(nx, y, nz) || getMat(nx, y, nz) !== 0) continue;
-          const hasDrop = y > 1 && getMat(nx, y - 1, nz) === 0;
           setVoxel(nx, y, nz, m, isMagma ? Math.max(basaltMelt + 10, t - 16) : 288.0);
-          if (hasDrop) setVoxel(x, y, z, 0, 293.15);
+          const isAquiferIntake = (x === 34 && y === 12 && z === 20 && floodgateOpen);
+          if (!isAquiferIntake) setVoxel(x, y, z, 0, 293.15);
           flowEvents += 1;
           onEvent?.({ type: 'flow', x: nx, y, z: nz, prevX: x, prevY: y, prevZ: z, isMagma });
           break;

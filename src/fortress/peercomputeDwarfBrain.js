@@ -574,6 +574,8 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
       if (markerIdx >= 0) {
         completion = completion.slice(markerIdx + 'JSON: {"action":"'.length);
         outText = `{"action":"${completion.trim()}${completion.includes('}') ? '' : '}'}`;
+      } else if (fewShotPrompt.endsWith('JSON: {"action":"') && completion.trim() && !completion.trimStart().startsWith('{')) {
+        outText = `{"action":"${completion.trim()}${completion.includes('}') ? '' : '}'}`;
       } else {
         const sayIdx = completion.lastIndexOf('Line: "');
         if (sayIdx >= 0) completion = completion.slice(sayIdx + 'Line: "'.length);
@@ -757,6 +759,7 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
     });
   }
 
+  let drainTimer = null;
   async function drainQueue() {
     if (busy || status !== 'ready' || disposed) return;
     const item = queue.shift();
@@ -774,7 +777,8 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
     } finally {
       busy = false;
       if (queue.length > 0 && !disposed) {
-        setTimeout(() => { void drainQueue(); }, 25);
+        if (drainTimer) clearTimeout(drainTimer);
+        drainTimer = setTimeout(() => { drainTimer = null; void drainQueue(); }, 25);
       }
     }
   }
@@ -806,6 +810,10 @@ export function createPeerComputeDwarfBrain({ onStatusChange = null, onDecision 
 
   async function dispose() {
     disposed = true;
+    if (drainTimer) {
+      clearTimeout(drainTimer);
+      drainTimer = null;
+    }
     if (wllama) {
       try { await wllama.exit(); } catch {}
       wllama = null;

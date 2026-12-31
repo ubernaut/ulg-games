@@ -156,3 +156,30 @@ Build three demo games using the `ulg2` branch of ULG:
   - `quake-loop.webm`: Clean loading (`00:00–00:01`), drum detonation (`Props: 1 blown`, `422 K · 139 kPa`), IR (`00:07`), and crisp SBS stereo (`00:08`).
   - `fortress-loop.webm`: Deep indigo stone + blazing `2243 K` hot-spots (`00:13`); speech bubble overlap (`00:08–00:12`) queued for Loop 5.
   - `roadrash-loop.webm`: `MPM: 96 pts (90 molten)`, `479 K`, clean Sierra reset (`00:07`); stale `POS 8 / 12` flash & CSS IR queued for Loop 6.
+
+### Loop 4 Adversarial Audit Summary (`6b11ca0`, read-only research subagent)
+
+- Caught **3 P0 bugs** and **10 P1 bugs** across Loop 4 changes (all fixed in Loop 5):
+  - P0 #1: `src/quake/engine/webxr.js` called `_offerSession()` and attached duplicate listeners across re-init.
+  - P0 #2: `src/shared/ulgWebXr.js` lacked re-checks and `session === nextSession` guards across `await setSession()` / `requestReferenceSpace()`, allowing cancelled attempts to clobber newer live sessions.
+  - P0 #3: `src/voxelcraft/main.js` passed wrong `stereoActive` flag when rendering SBS stereo preview.
+  - P1 #1–#10: Craft sticky XR move (`hadXrMove`), `ulgPbrGpuRenderer` `sun_elev` smoothstep / `transparentCanvas` lens-clip decoupling / `??` `activeEstimate` / NaN guard, Craft aspect-scaled pickaxe offset, frozen ice height drop, `smelt_iron`/`smelt_sic`/`refine_fuel` stoichiometry & furnace cold-button gate, Quake virtual XR movement through `in_web.js` BSP collision, Slipgate Arena `resetArena()` full restore, and Craft bedrock torch guard + `torches[]` prune + occupancy exclusion.
+
+## 2026-12-30 — Loop 5: Loop 4 P0/P1 Fixes & ULG-Fortress WebXR Tabletop Diorama
+
+### Changes
+
+- **Shared, Quake & Craft P0/P1 Remediation (`ulgWebXr.js`, `ulgPbrGpuRenderer.js`, `quake/engine/{webxr,in_web,gl_rmain,cl_tent}.js`, `quake/{main,ulgQuakeFallbackArena}.js`, `voxelcraft/{main,voxelRenderer,chunkMesher,voxelWorld,ulgCraftPhysics,craftMetallurgy}.js`):** Added `WeakSet`-idempotent `safeEndSession()` + `myEpoch`/`session === nextSession` guards, decoupled `transparentCanvas` lens clip (`uniformF32[81]`) + `sun_elev` smoothstep + `??` `activeEstimate` + NaN viewport check, removed `_offerSession()` + duplicate XR listeners, routed stereo-preview XR movement via `in_web.js` BSP collision, added `cssW >= 2` guards & `TE_EXPLOSION2` `viewerPosQ`, restored `resetArena()` state in Slipgate Arena, fixed duplicate `fTemp` declaration + `hadXrMove` + cold recipe disable + `stereoActive` check in Craft, aspect-scaled pickaxe `ox`, preserved frozen ice height, fixed `smelt_iron`/`smelt_sic`/`refine_fuel`, and guarded/pruned Craft torches + excluded them from occupancy.
+- **ULG-Fortress WebXR Diorama & Loop 1 Fixes (`fortress.html`, `src/fortress/{fortressRenderer,main,fortressWorld,fortressDwarves,ulgFortressPhysics,peercomputeDwarfBrain}.js`):** Integrated `createUlgWebXrManager` + `#btn-vr` + diorama SBS `renderStereoFrame()` (`dioramaIpd = Math.max(0.28, ipdM * 8.5)`), pan/snap-turn/Z-slice/floodgate/visor XR controls, grow-only reusable GPU buffers (`ensureGrowBuf`), uniform water `-0.14` `yDrop`, conserved lateral water spread (aquifer intake `(34, 12, 20)` only), `HAUL` stored-item filter, `syncCell` single-tile mining, stockpile-gated smelting/crafting (`!force`), `pickVoxelOnSlice(..., state.activeZ)`, clamped camera pan, vertical speech bubble stacking (hidden in stereo preview), JSON prefix recovery (`'{"action":"'`), and `drainTimer` cleanup.
+- **Tests:** Added post-`setSession` abort race test (`ulgWebXr.test.mjs`), frozen-ice & torch-prune & stoichiometry checks (`ulgCraftPhysics.test.mjs`), isolated-pocket water conservation test (`ulgFortressPhysicsAndBrain.test.mjs`), Fortress SBS stereo E2E (`fortress-05-sbs-stereo.png`), and Fortress stereo videocap segment.
+
+### Verification
+
+- `npm test`: **33/33 passed** (`688 ms`).
+- `npm run build`: **passed** (`462 ms`).
+- `npm run test:e2e`: **10/10 passed** (`1.8m`, `0` errors).
+- `npm run test:videocap`: **4/4 passed** (`57.7s`, `0` errors). All 4 Loop 5 WebM videos watched via `read_file`:
+  - `fortress-loop.webm` (20.9s): Clean boot (`00:00`), live PeerCompute `Qwen2.5-0.5B` loaded (`00:06`), stacked dwarf speech bubbles readable (`00:11–00:13`), cave-in + `2243 K` thermal reaction (`00:12–00:16`), and crisp stereoscopic tabletop diorama SBS (`00:14–00:15`, speech bubbles cleanly hidden). Minor follow-ups queued for Loop 8/9: slight diorama camera re-centering & left-edge bubble clamp (`00:17–00:18`).
+  - `voxelcraft-loop.webm` (13.5s): Clean boot, Forge crucible `1260 K` & balanced equations (`00:03`), collapse debris (`00:05–00:06`), LWIR Ironbow visor (`00:07`), clean SBS stereo (`00:08–00:09`). **Shortfall caught (Loop 8):** held 3D pickaxe is not visible in either flat (`00:01–00:06`) or SBS (`00:08–00:09`) views; click-to-lock banner overlaps stereo bottom.
+  - `quake-loop.webm` (13.8s): Clean loading (`00:00–00:01`), props + forked Thunderbolt (`00:06`), crisp LWIR IR (`00:07`), clean SBS stereo (`00:08–00:09`). Minor: hide click-to-play hint during stereo and add subtle center eye divider (Loop 9).
+  - `roadrash-loop.webm` (11.0s): Confirmed ready for Loop 6 — stale `POS 8 / 12` / `μ=0.92` boot flash (`00:00–00:01`), dead-last `12/12` start, clean Sierra MPM reset (`00:07`), pale blue-grey CSS-filtered IR visor (`00:08–00:10`), no WebXR stereo mode yet.

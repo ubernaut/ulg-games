@@ -189,8 +189,10 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
   }
 
   function placeTorch(x, y, z) {
-    if (!inBounds(x, y, z)) return false;
+    if (!inBounds(x, y, z) || y <= 0) return false;
     setVoxel(x, y, z, ids.coal, 1480.0, { flagMask: VOXEL_FLAG_TORCH });
+    const existing = torches.findIndex((t) => t.x === x && t.y === y && t.z === z);
+    if (existing >= 0) torches.splice(existing, 1);
     torches.push({ x, y, z });
     if (torches.length > 16) torches.shift();
     return true;
@@ -303,6 +305,11 @@ export function createVoxelCraftWorld({ seed = 4207 } = {}) {
     damage[idx] = 0;
     stress[idx] = 0;
     flags[idx] = (vitrified ? VOXEL_FLAG_VITRIFIED : 0) | flagMask;
+    if ((flagMask & VOXEL_FLAG_TORCH) === 0 && torches.length > 0) {
+      for (let i = torches.length - 1; i >= 0; i -= 1) {
+        if (torches[i].x === x && torches[i].y === y && torches[i].z === z) torches.splice(i, 1);
+      }
+    }
     markChunkDirtyAt(x, z);
     if (trackFrontier) scheduleNeighbors(x, y, z);
   }

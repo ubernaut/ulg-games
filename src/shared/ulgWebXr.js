@@ -84,6 +84,13 @@ export function createUlgWebXrManager({
   let sessionEpoch = 0;
   let enteringPromise = null;
   let disposed = false;
+  const endedSessions = new WeakSet();
+
+  async function safeEndSession(s) {
+    if (!s || typeof s.end !== 'function' || endedSessions.has(s)) return;
+    endedSessions.add(s);
+    await s.end().catch(() => {});
+  }
 
   let support = {
     hasXrApi: false,
@@ -147,11 +154,12 @@ export function createUlgWebXrManager({
           optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking']
         });
         if (disposed || myEpoch !== sessionEpoch) {
-          await nextSession?.end?.().catch(() => {});
+          await safeEndSession(nextSession);
           return xrState;
         }
         session = nextSession;
         nextSession.addEventListener?.('end', () => {
+          endedSessions.add(nextSession);
           if (session !== nextSession) return;
           session = null;
           refSpace = null;
@@ -160,6 +168,11 @@ export function createUlgWebXrManager({
           emitState();
         });
 
+        if (disposed || myEpoch !== sessionEpoch) {
+          if (session === nextSession) { session = null; refSpace = null; gpuBinding = null; }
+          await safeEndSession(nextSession);
+          return xrState;
+        }
         if (mode === 'three-webgl' && renderer?.xr) {
           renderer.xr.enabled = true;
           await renderer.xr.setSession(nextSession);
@@ -175,10 +188,12 @@ export function createUlgWebXrManager({
         }
 
         if (disposed || myEpoch !== sessionEpoch) {
-          session = null;
-          refSpace = null;
-          gpuBinding = null;
-          await nextSession.end?.().catch(() => {});
+          if (session === nextSession) {
+            session = null;
+            refSpace = null;
+            gpuBinding = null;
+          }
+          await safeEndSession(nextSession);
           return xrState;
         }
 
@@ -193,7 +208,7 @@ export function createUlgWebXrManager({
           gpuBinding = null;
         }
         if (s) {
-          await s.end?.().catch(() => {});
+          await safeEndSession(s);
         }
         if (disposed || myEpoch !== sessionEpoch) return xrState;
         return setStereoPreview(true);
@@ -216,7 +231,7 @@ export function createUlgWebXrManager({
     xrState = 'flat';
     if (changed) emitState();
     if (s) {
-      await s.end?.().catch(() => {});
+      await safeEndSession(s);
     }
     return xrState;
   }

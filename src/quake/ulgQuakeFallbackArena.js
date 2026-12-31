@@ -407,7 +407,7 @@ export function createFallbackSlipgateArena({
     g.add(chassis, ring, eye);
     g.position.set(spec.x, spec.y, spec.z);
     scene.add(g);
-    drones.push({ ...spec, baseY: spec.y, group: g, alive: true, posQ: [spec.x, spec.y, spec.z], flash: 0 });
+    drones.push({ ...spec, maxHp: spec.hp, baseY: spec.y, group: g, alive: true, posQ: [spec.x, spec.y, spec.z], flash: 0 });
   }
 
   const damageDronesAt = (posQ, radiusQ, dmg) => {
@@ -738,8 +738,9 @@ export function createFallbackSlipgateArena({
     if (elDrones) elDrones.textContent = String(aliveDrones);
 
     const stereoActive = Boolean(xrMgr?.isStereoActive?.());
-    if (stereoActive) {
-      const cssW = renderer.domElement.clientWidth || window.innerWidth || 1280;
+    const cssWCheck = renderer.domElement.clientWidth || window.innerWidth || 1280;
+    if (stereoActive && cssWCheck >= 2) {
+      const cssW = cssWCheck;
       const cssH = renderer.domElement.clientHeight || window.innerHeight || 720;
       const cssHalfW = Math.floor(cssW * 0.5);
       const prevAspect = camera.aspect;
@@ -796,6 +797,19 @@ export function createFallbackSlipgateArena({
     }
     glassPane.broken = false; glassPane.mesh.visible = true;
     lintel.broken = false; lintel.mesh.visible = true;
+    for (const d of drones) {
+      d.alive = true;
+      d.hp = d.maxHp;
+      d.group.visible = true;
+      d.posQ = [d.x, d.baseY, d.z];
+      d.group.position.set(d.x, d.baseY, d.z);
+    }
+    for (const r of rockets) scene.remove(r.mesh);
+    rockets.length = 0;
+    originQ[0] = 0; originQ[1] = 0; originQ[2] = 36;
+    playerVz = 0;
+    onGround = true;
+    ammo = { 1: 25, 2: 50, 3: 100 };
     health = 100;
     armor = 100;
   };

@@ -282,7 +282,7 @@ export function CL_ParseTEnt() {
 			const colorLength = MSG_ReadByte();
 			R_ParticleExplosion2( pos, colorStart, colorLength );
 			const d = getActiveQuakeDestruction();
-			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 86, blastEnergyJ: 4.5e5, heatJ: 4.8e6, peakPressurePa: 1.9e6, weaponKind: 'explosion' } );
+			if ( d ) d.applyImpact( { posQ: pos, radiusQ: 86, blastEnergyJ: 4.5e5, heatJ: 4.8e6, peakPressurePa: 1.9e6, weaponKind: 'explosion', viewerPosQ: r_origin } );
 			const dl2 = CL_AllocDlight( 0 );
 			VectorCopy( pos, dl2.origin );
 			dl2.radius = 350;

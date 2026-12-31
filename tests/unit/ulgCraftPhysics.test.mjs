@@ -162,12 +162,31 @@ test('Craft Loop 4: DDA raycast, non-solid torches, cave sky-access grass, water
   }
   assert.ok(Math.abs(maxWaterY - 40.86) < 1e-3, `water side & top vertices must drop uniformly to 40.86, got ${maxWaterY}`);
 
-  // Dull pickaxe penalty below 0.25 durability + balanced smelting equations
+  // Dull pickaxe penalty below 0.25 durability + balanced smelting equations + frozen ice full height + torch prune
   const inv = createCraftInventory(world.bank);
   const freshEff = inv.evaluateMining('KAlSi3O8');
   inv.pickaxe.durability = 0.05;
   const dullEff = inv.evaluateMining('KAlSi3O8');
   assert.ok(dullEff.speedMultiplier < freshEff.speedMultiplier, 'dull pickaxe must mine slower');
   const ironRec = buildSmeltingRecipes().find((r) => r.id === 'smelt_iron');
-  assert.equal(ironRec.equation, '2 Fe2O3 + 3 C -> 4 Fe + 3 CO2');
+  assert.equal(ironRec.equation, 'Fe2O3 + 3/2 C -> 2 Fe + 3/2 CO2');
+  const fuelRec = buildSmeltingRecipes().find((r) => r.id === 'refine_fuel');
+  assert.equal(fuelRec.isExothermic, false, 'water-splitting hydrocarbon synthesis is endothermic');
+
+  // Frozen ice (250 K) must keep full height (no -0.14 drop)
+  world.setVoxel(18, 40, 18, world.ids.water, 250.0);
+  world.setVoxel(18, 41, 18, 0, 293.15);
+  const iceGeo = buildChunkGeometry(world, 1, 1);
+  let maxIceY = -Infinity;
+  for (let i = 0; i < iceGeo.opaqueVerts.length; i += SOLID_VERTEX_FLOATS) {
+    const vx = iceGeo.opaqueVerts[i], vy = iceGeo.opaqueVerts[i + 1], vz = iceGeo.opaqueVerts[i + 2];
+    if (vx >= 18 && vx <= 19 && vz >= 18 && vz <= 19 && vy >= 40 && vy <= 41.01 && vy > maxIceY) maxIceY = vy;
+  }
+  assert.ok(Math.abs(maxIceY - 41.0) < 1e-3, `frozen ice must remain full height 41.0, got ${maxIceY}`);
+
+  // Removing a torch prunes its light from getPointLights()
+  world.placeTorch(20, 42, 20);
+  assert.ok(world.getPointLights().some((l) => l.pos[0] === 20.5 && l.pos[1] === 42.7 && l.pos[2] === 20.5));
+  world.setVoxel(20, 42, 20, 0, 293.15);
+  assert.equal(world.getPointLights().some((l) => l.pos[0] === 20.5 && l.pos[1] === 42.7 && l.pos[2] === 20.5), false);
 });

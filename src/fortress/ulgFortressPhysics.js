@@ -147,7 +147,11 @@ export function createFortressPhysics(device, world) {
     pushEvent(`Magma-water quench & steam eruption at forge hearth (${sx},${sy},${sz})!`);
   }
 
-  function stokeSmelter(oreMatKey = 'Fe') {
+  function stokeSmelter(oreMatKey = 'Fe', { force = false } = {}) {
+    if (!force) {
+      if (oreMatKey === 'Fe' && (world.stockpiles?.oreFe || 0) <= 0) return false;
+      if (oreMatKey === 'Cu' && (world.stockpiles?.oreCu || 0) <= 0) return false;
+    }
     const [sx, sy, sz] = world.smelterPos;
     const matInfo = world.bank.getMaterialInfo(oreMatKey);
     const targetTemp = Math.min(2200, matInfo.tMelt + 180);
@@ -171,9 +175,15 @@ export function createFortressPhysics(device, world) {
     world.addLooseItem(sx - 1.2, sy, sz + 1.0, oreMatKey, 'ingot');
     smeltedIngots += 1;
     pushEvent(`Smelted ${oreMatKey} ingot at ${Math.round(targetTemp)} K (above ULG T_melt=${Math.round(matInfo.tMelt)} K)!`);
+    return true;
   }
 
-  function craftAtWorkshop(kind = 'forge', matKey = 'Fe') {
+  function craftAtWorkshop(kind = 'forge', matKey = 'Fe', { force = false } = {}) {
+    if (!force) {
+      if (kind === 'forge' && (world.stockpiles?.ingotsFe || 0) <= 0) return false;
+      if (kind === 'mason' && (world.stockpiles?.stone || 0) <= 0) return false;
+      if (kind === 'carpenter' && (world.stockpiles?.wood || 0) <= 0) return false;
+    }
     const ws = world.workshops.find((w) => w.kind === kind) || world.workshops[1];
     const [wx, wy, wz] = ws.pos;
     if (kind === 'brewery') {
@@ -195,6 +205,7 @@ export function createFortressPhysics(device, world) {
       world.addLooseItem(wx + 0.5, wy, wz + 1.0, matKey, 'good');
       pushEvent(`Crafted ${matKey} masterwork at ${ws.label} (${wx},${wz})!`);
     }
+    return true;
   }
 
   function toggleFloodgate() {
@@ -239,6 +250,7 @@ export function createFortressPhysics(device, world) {
   return {
     physics,
     syncFullOccupancy,
+    syncCell,
     spawnRubble,
     triggerCaveInAt,
     triggerSteamMagmaBreach,

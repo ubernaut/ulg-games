@@ -127,7 +127,7 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
       d.targetCell = target;
       d.statusText = 'Heading to floodgate lever';
     } else if (action === 'HAUL') {
-      const item = world.looseItems[0];
+      const item = world.looseItems.find((it) => it && it.kind !== 'stored');
       if (item && !d.carrying) {
         target = [item.x, item.y, item.z];
         d.path = world.findPath(d.pos, target);
@@ -273,7 +273,7 @@ export function createFortressDwarves(world, fortressPhysics, brain, { onLog = n
           world.setDesig(tx, ty, tz, 0);
           world.addLooseItem(tx + 0.5, ty, tz + 0.5, key, ['Fe2O3', 'Cu', 'Au', 'Ti', 'Ag'].includes(key) ? 'ore' : 'stone');
           fortressPhysics.spawnRubble(tx, ty, tz, key, 293.15, 7, 1.2);
-          fortressPhysics.syncFullOccupancy();
+          fortressPhysics.syncCell(tx, ty, tz);
           const stressRes = world.evaluateCaveInStress({ collapse: true });
           for (const f of stressRes.failed) fortressPhysics.spawnRubble(f.x, f.y, f.z, f.matKey, f.tempK, 10, -2.0);
           if (stressRes.failed.length > 0) {

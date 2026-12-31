@@ -406,7 +406,8 @@ fn fs_solid(inp: VOut) -> @location(0) vec4<f32> {
   }
 
   let shadow_vis = sample_shadow_pcf(inp.world_pos, n, l);
-  let direct = ulg_pbr_direct(n, v, l, albedo_lin, f0_rgb, metallic, roughness, vec3<f32>(2.95, 2.80, 2.52)) * shadow_vis;
+  let sun_elev = smoothstep(-0.04, 0.14, l.y);
+  let direct = ulg_pbr_direct(n, v, l, albedo_lin, f0_rgb, metallic, roughness, vec3<f32>(2.95, 2.80, 2.52)) * shadow_vis * sun_elev;
 
   // GGX prefiltered latlong IBL reflection + hemisphere diffuse irradiance
   let r_dir = reflect(-v, n);
@@ -606,8 +607,8 @@ fn vs_shard(vin: ShardIn, @builtin(instance_index) iid: u32) -> ShardOut {
   let p = particles[iid];
   let mass = p.pos_m.w;
   let cam_dist = length(p.pos_m.xyz - fu.cam_pos_time.xyz);
-  // Skip shards right against the camera lens (keeps FPS explosion view readable)
-  if (!(mass > 1.0e-5) || p.pos_m.y > fu.sky_zenith.w + 0.5 || (fu.shadow_cfg.x < 0.5 && cam_dist < 1.15)) {
+  // Skip shards right against the camera lens on transparent overlay passes (keeps FPS explosion view readable)
+  if (!(mass > 1.0e-5) || p.pos_m.y > fu.sky_zenith.w + 0.5 || (fu.light_meta.y > 0.5 && cam_dist < 1.15)) {
     out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     out.world_pos = vec3<f32>(0.0);
     out.world_nrm = vec3<f32>(0.0, 1.0, 0.0);
@@ -1348,7 +1349,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     clearTarget = true,
     uniformSlot = 0
   }) {
-    if (disposed || !(width >= 1) || !(height >= 1)) return;
+    if (disposed || !Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return;
     const w = Math.floor(width);
     const h = Math.floor(height);
     ensureRenderTargets(w, h);
@@ -1387,7 +1388,8 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     uniformF32[79] = 1.25;
     const activeLights = Array.isArray(pointLights) ? pointLights.slice(0, 8) : [];
     uniformF32[80] = activeLights.length;
-    uniformF32[81] = 0; uniformF32[82] = 0; uniformF32[83] = 0;
+    uniformF32[81] = transparentCanvas ? 1.0 : 0.0; // lens-clip flag decoupled from shadow_cfg.x
+    uniformF32[82] = 0; uniformF32[83] = 0;
     for (let i = 0; i < 8; i += 1) {
       const po = 84 + i * 4;
       const to = 116 + i * 4;
@@ -1500,7 +1502,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
     }
 
     const mpmTelNow = physicsWorld.getTelemetry();
-    const activeInst = Math.min(world.mpmCapacity, Math.max(0, mpmTelNow.activeEstimate || mpmTelNow.totalSpawned || 0));
+    const activeInst = Math.min(world.mpmCapacity, Math.max(0, mpmTelNow.activeEstimate ?? mpmTelNow.totalSpawned ?? 0));
     if (drawMpm && activeInst > 0) {
       pass.setPipeline(mpmPipe);
       pass.setBindGroup(0, mpmBg, [dynOff]);
@@ -1559,7 +1561,7 @@ export function createUlgPbrGpuRenderer(device, format, physicsWorld, {
   }
 
   function renderStereoFrame({ colorView, width, height, left, right, ...shared }) {
-    if (disposed || !(width >= 1) || !(height >= 1)) return;
+    if (disposed || !Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return;
     const w = Math.floor(width);
     const h = Math.floor(height);
     if (w < 2) {

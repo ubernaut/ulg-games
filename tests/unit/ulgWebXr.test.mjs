@@ -165,6 +165,53 @@ test('WebXR exit() followed immediately by enterImmersiveVr() starts a fresh ses
   }
 });
 
+test('WebXR late setSession abort from cancelled attempt never clobbers newer live session (Loop 4 P0 #2)', async () => {
+  let resolveSet1 = null;
+  let end1 = 0;
+  let end2 = 0;
+  let reqIdx = 0;
+  const sess1 = { inputSources: [], addEventListener: () => {}, end: async () => { end1 += 1; } };
+  const sess2 = { inputSources: [], addEventListener: () => {}, end: async () => { end2 += 1; } };
+  const prevNav = globalThis.navigator;
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      ...prevNav,
+      xr: {
+        isSessionSupported: async () => true,
+        requestSession: async () => (++reqIdx === 1 ? sess1 : sess2)
+      }
+    }
+  });
+  try {
+    const xr = createUlgWebXrManager({
+      mode: 'three-webgl',
+      renderer: {
+        xr: {
+          enabled: false,
+          setSession: (s) => (s === sess1 ? new Promise((res) => { resolveSet1 = res; }) : Promise.resolve())
+        }
+      }
+    });
+    const p1 = xr.enterImmersiveVr();
+    await Promise.resolve();
+    await Promise.resolve();
+    await xr.exit();
+    await xr.enterImmersiveVr();
+    assert.equal(xr.getMode(), 'immersive-vr');
+    assert.equal(xr.getSession(), sess2);
+    resolveSet1();
+    await p1;
+    assert.equal(xr.getSession(), sess2, 'stale p1 cleanup must not clear live sess2');
+    assert.equal(end1, 1, 'cancelled sess1 must be ended');
+    assert.equal(end2, 0, 'live sess2 must stay open');
+    await xr.exit();
+    assert.equal(end2, 1);
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+  }
+});
+
 test('computeStereoEyePoses stays orthogonal & preserves IPD at zenith/nadir (P1 #11)', () => {
   for (const fwd of [[0, 1, 0], [0, -1, 0]]) {
     const p = computeStereoEyePoses([0, 2, 0], fwd, [0, 1, 0], DEFAULT_IPD_M);

@@ -7,13 +7,16 @@
 
 import { initUlgWebGpu } from '../shared/ulgGpuContext.js';
 import { mountTouchControls } from '../shared/touchControls.js';
+import { createUlgWebXrManager } from '../shared/ulgWebXr.js';
 import {
   DESIG_CHOP,
   DESIG_MINE,
   DESIG_NONE,
   DESIG_PILLAR,
   DESIG_STAIR,
+  FW_X,
   FW_Y,
+  FW_Z,
   createFortressWorld
 } from './fortressWorld.js';
 import { createFortressPhysics } from './ulgFortressPhysics.js';
@@ -77,7 +80,8 @@ async function main() {
     triggerSteamBreach: null,
     toggleFloodgate: null,
     setVisorPreset: null,
-    designateBox: null
+    designateBox: null,
+    webxr: null
   };
   window.__ULG_FORTRESS__ = state;
 
@@ -107,6 +111,18 @@ async function main() {
     const world = createFortressWorld({ seed: 9001 });
     const fortPhys = createFortressPhysics(gpu.device, world);
     const renderer = createFortressRenderer(gpu.device, format, world, fortPhys.physics);
+    const xrManager = createUlgWebXrManager({ mode: 'native-webgpu', device: gpu.device, canvas });
+    await xrManager.probeSupport();
+    const xrSlot = document.getElementById('xr-btn-slot');
+    if (xrSlot) xrManager.mountVrButton(xrSlot, { className: 'f-btn' });
+    state.webxr = {
+      getMode: () => xrManager.getMode(),
+      isStereoActive: () => xrManager.isStereoActive(),
+      setStereoPreview: (v) => xrManager.setStereoPreview(v),
+      toggleVr: () => xrManager.toggleVr(),
+      injectVirtualInput: (p) => xrManager.injectVirtualInput(p),
+      getSupport: () => xrManager.getSupport()
+    };
 
     const brain = createPeerComputeDwarfBrain({
       onStatusChange({ status, message }) {
@@ -155,7 +171,7 @@ async function main() {
     canvas.addEventListener('mousedown', (e) => {
       if (e.shiftKey) {
         const [nx, ny] = ndcFromEvent(e);
-        const cell = renderer.pickVoxelOnSlice(nx, ny, Math.min(state.activeZ, 10));
+        const cell = renderer.pickVoxelOnSlice(nx, ny, state.activeZ);
         if (cell) {
           dragBox = { x0: cell[0], z0: cell[2], x1: cell[0], z1: cell[2], y: cell[1] };
         }
@@ -251,7 +267,7 @@ async function main() {
       return count;
     };
     const triggerForgeSmelt = () => {
-      fortPhys.stokeSmelter('Fe');
+      fortPhys.stokeSmelter('Fe', { force: true });
       pushLog('[FORGE] Crucible heated above Fe T_melt=1811 K!');
       return fortPhys.getStats();
     };
@@ -387,12 +403,15 @@ async function main() {
 
     let lastT = performance.now() / 1000;
     let fpsAccum = 0, fpsCount = 0, lastHud = 0;
+    let lastXrFire = false, lastXrAlt = false, lastXrA = false, lastXrB = false;
 
     const frame = () => {
       const now = performance.now() / 1000;
       const dt = Math.min(0.05, Math.max(0.001, now - lastT));
       lastT = now;
 
+      const xrIn = xrManager.pollInput(dt);
+      const sbsPreview = xrManager.getMode() === 'stereo-preview';
       const panSpeed = 14 * dt;
       const fwdX = -Math.sin(cam.yaw), fwdZ = -Math.cos(cam.yaw);
       const rightX = Math.cos(cam.yaw), rightZ = -Math.sin(cam.yaw);
@@ -400,6 +419,18 @@ async function main() {
       if (keys.has('KeyS') || keys.has('ArrowDown')) { cam.target[0] -= fwdX * panSpeed; cam.target[2] -= fwdZ * panSpeed; }
       if (keys.has('KeyA') || keys.has('ArrowLeft')) { cam.target[0] -= rightX * panSpeed; cam.target[2] -= rightZ * panSpeed; }
       if (keys.has('KeyD') || keys.has('ArrowRight')) { cam.target[0] += rightX * panSpeed; cam.target[2] += rightZ * panSpeed; }
+      if (xrIn.moveX !== 0 || xrIn.moveY !== 0) {
+        cam.target[0] += (fwdX * xrIn.moveY + rightX * xrIn.moveX) * panSpeed;
+        cam.target[2] += (fwdZ * xrIn.moveY + rightZ * xrIn.moveX) * panSpeed;
+      }
+      if (xrIn.snapTurnRad !== 0) cam.yaw += xrIn.snapTurnRad;
+      if (xrIn.fire && !lastXrFire) setActiveZ(state.activeZ + 1);
+      if (xrIn.altFire && !lastXrAlt) setActiveZ(state.activeZ - 1);
+      if (xrIn.buttonA && !lastXrA) toggleFloodgate();
+      if (xrIn.buttonB && !lastXrB) cycleVisor();
+      lastXrFire = xrIn.fire; lastXrAlt = xrIn.altFire; lastXrA = xrIn.buttonA; lastXrB = xrIn.buttonB;
+      cam.target[0] = Math.max(4, Math.min(FW_X - 4, cam.target[0]));
+      cam.target[2] = Math.max(4, Math.min(FW_Z - 4, cam.target[2]));
 
       const simDt = dt * state.speed;
       if (simDt > 0) {
@@ -422,26 +453,45 @@ async function main() {
         dwarves: colony.dwarves,
         timeS: now,
         heatmapMode: state.heatmapMode,
-        dragBox
+        dragBox,
+        stereoActive: sbsPreview,
+        ipdM: xrManager.ipdM
       });
 
       state.frames += 1;
       fpsAccum += dt; fpsCount += 1;
 
       if (labelsEl && state.frames % 2 === 0) {
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        let html = '';
-        for (const d of colony.dwarves) {
-          if (d.pos[1] > state.activeZ + 1.2) continue;
-          const pt = renderer.projectWorldToScreen([d.pos[0], d.pos[1] + 1.55, d.pos[2]], vw, vh);
-          if (!pt || pt.x < 240 || pt.x > vw - 310 || pt.y < 18 || pt.y > vh - 20) continue;
-          const first = d.name.split(' ')[0];
-          const bubble = d.speech ? `: "${d.speech.slice(0, 34)}${d.speech.length > 34 ? '…' : ''}"` : '';
-          const esc = `${first}${bubble}`.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
-          html += `<div class="dwarf-tag${d.speech ? ' speaking' : ''}" style="left:${pt.x.toFixed(1)}px;top:${pt.y.toFixed(1)}px">${esc}</div>`;
+        if (sbsPreview) {
+          labelsEl.innerHTML = '';
+        } else {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const items = [];
+          for (const d of colony.dwarves) {
+            if (d.pos[1] > state.activeZ + 1.2) continue;
+            const pt = renderer.projectWorldToScreen([d.pos[0], d.pos[1] + 1.55, d.pos[2]], vw, vh);
+            if (!pt || pt.x < 240 || pt.x > vw - 310 || pt.y < 18 || pt.y > vh - 20) continue;
+            const first = d.name.split(' ')[0];
+            const bubble = d.speech ? `: "${d.speech.slice(0, 34)}${d.speech.length > 34 ? '…' : ''}"` : '';
+            items.push({ x: pt.x, y: pt.y, speaking: Boolean(d.speech), text: `${first}${bubble}` });
+          }
+          // Vertical repulsion/stacking so huddled dwarves' speech bubbles never overlap
+          items.sort((a, b) => a.y - b.y);
+          for (let i = 1; i < items.length; i += 1) {
+            for (let j = i - 1; j >= 0; j -= 1) {
+              if (Math.abs(items[i].x - items[j].x) < 155 && Math.abs(items[i].y - items[j].y) < 22) {
+                items[j].y = Math.max(22, items[i].y - 24);
+              }
+            }
+          }
+          let html = '';
+          for (const it of items) {
+            const esc = it.text.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
+            html += `<div class="dwarf-tag${it.speaking ? ' speaking' : ''}" style="left:${it.x.toFixed(1)}px;top:${Math.max(22, Math.min(vh - 24, it.y)).toFixed(1)}px">${esc}</div>`;
+          }
+          labelsEl.innerHTML = html;
         }
-        labelsEl.innerHTML = html;
       }
 
       if (now - lastHud >= 0.25) {

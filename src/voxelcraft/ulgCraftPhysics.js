@@ -61,7 +61,7 @@ export function createCraftPhysics(device, world) {
         for (let x = 0; x < WORLD_SIZE_X; x += 1) {
           const m = world.getMat(x, y, z);
           const idx = (z * WORLD_SIZE_Y + y) * WORLD_SIZE_X + x;
-          if (m !== 0 && !world.isLiquidVoxel(x, y, z)) {
+          if (m !== 0 && !world.isLiquidVoxel(x, y, z) && !world.isTorchVoxel(x, y, z)) {
             occData[idx] = ((m - 1) << 8) | 1;
           } else {
             occData[idx] = 0;
@@ -75,7 +75,7 @@ export function createCraftPhysics(device, world) {
   function syncCellOccupancy(x, y, z) {
     if (!world.inBounds(x, y, z)) return;
     const m = world.getMat(x, y, z);
-    const val = (m !== 0 && !world.isLiquidVoxel(x, y, z)) ? (((m - 1) << 8) | 1) : 0;
+    const val = (m !== 0 && !world.isLiquidVoxel(x, y, z) && !world.isTorchVoxel(x, y, z)) ? (((m - 1) << 8) | 1) : 0;
     const idx = (z * WORLD_SIZE_Y + y) * WORLD_SIZE_X + x;
     occData[idx] = val;
     physics.updateSolidCell(x, y, z, val);
@@ -394,8 +394,7 @@ export function createCraftPhysics(device, world) {
     const rec = inventory.recipes.find((r) => r.id === recipeId);
     if (!rec) return { ok: false, reason: 'unknown_recipe' };
     const crucibleTempK = world.getTemp(51, 22, 51);
-    const exothermicSelfStart = rec.isExothermic && rec.minTempK <= 1200;
-    if (!exothermicSelfStart && crucibleTempK < rec.minTempK) {
+    if (crucibleTempK < rec.minTempK) {
       return {
         ok: false,
         reason: 'furnace_too_cold',

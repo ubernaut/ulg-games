@@ -16,6 +16,7 @@ import {
   mat4Mul,
   mat4PerspectiveWebGpu
 } from '../shared/ulgPbrGpuRenderer.js';
+import { computeStereoEyePoses, DEFAULT_IPD_M } from '../shared/ulgWebXr.js';
 import {
   DESIG_CHANNEL,
   DESIG_CHOP,
@@ -79,10 +80,23 @@ export function createFortressRenderer(device, format, world, physics) {
 
   let opaquePart = null;
   let transPart = null;
+  let dynVertBuf = null;
+  let dynIdxBuf = null;
   let dynPart = null;
+  let lineGpuBuf = null;
   let lineBuf = null;
   let staticLines = [];
   let lastBuiltZ = -1;
+
+  function ensureGrowBuf(cur, byteSize, usage, bufLabel) {
+    if (cur && cur.size >= byteSize) return cur;
+    try { cur?.destroy?.(); } catch {}
+    return device.createBuffer({
+      label: bufLabel,
+      size: Math.max(64, Math.ceil(byteSize * 1.35)),
+      usage
+    });
+  }
 
   function makeGpuMesh(verts, indices, label) {
     if (!verts.length || !indices.length) return null;
@@ -158,8 +172,10 @@ export function createFortressRenderer(device, format, world, physics) {
             for (let c = 0; c < 4; c += 1) {
               const v = face.verts[c];
               const aoPacked = isWater ? 1.0 : (surfaceTag * 2.0 + aoBase * sliceDim);
+              const aboveWater = isWater && y + 1 < maxY && world.getMat(x, y + 1, z) === world.ids.water && world.getTemp(x, y + 1, z) >= 273.15;
+              const wyDrop = isWater && !aboveWater && v[1] === 1 ? 0.14 : 0;
               targetV.push(
-                x + v[0], y + v[1] - (isWater && f === 2 && v[1] === 1 ? 0.14 : 0), z + v[2],
+                x + v[0], y + v[1] - wyDrop, z + v[2],
                 face.n[0], face.n[1], face.n[2],
                 face.uvs[c][0], face.uvs[c][1],
                 m - 1, aoPacked, tempK, stressR
@@ -287,8 +303,17 @@ export function createFortressRenderer(device, format, world, physics) {
       pushBox(verts, idx, item.x, item.y + 0.18, item.z, 0.30, 0.30, 0.30, matRow, item.kind === 'ingot' ? 980 : 293.15, 1.0);
     }
 
-    destroyPart(dynPart);
-    dynPart = makeGpuMesh(verts, idx, 'fortress-dyn');
+    if (verts.length > 0 && idx.length > 0) {
+      const vf = new Float32Array(verts);
+      const id = new Uint32Array(idx);
+      dynVertBuf = ensureGrowBuf(dynVertBuf, vf.byteLength, GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST, 'fortress-dyn-vb');
+      dynIdxBuf = ensureGrowBuf(dynIdxBuf, id.byteLength, GPU_BUFFER_USAGE.INDEX | GPU_BUFFER_USAGE.COPY_DST, 'fortress-dyn-ib');
+      device.queue.writeBuffer(dynVertBuf, 0, vf);
+      device.queue.writeBuffer(dynIdxBuf, 0, id);
+      dynPart = { vertexBuf: dynVertBuf, indexBuf: dynIdxBuf, indexCount: id.length, indexFormat: 'uint32' };
+    } else {
+      dynPart = null;
+    }
   }
 
   function pickVoxelOnSlice(ndcX, ndcY, sliceY, invViewProj, cameraEye) {
@@ -341,7 +366,9 @@ export function createFortressRenderer(device, format, world, physics) {
     dwarves,
     timeS,
     heatmapMode = 0,
-    dragBox = null
+    dragBox = null,
+    stereoActive = false,
+    ipdM = DEFAULT_IPD_M
   }) {
     if (world.dirty || lastBuiltZ !== activeZ) {
       rebuildWorldSlice(activeZ);
@@ -359,25 +386,19 @@ export function createFortressRenderer(device, format, world, physics) {
       }
     }
 
-    try { lineBuf?.buffer?.destroy?.(); } catch {}
     if (frameLines.length > 0) {
       const lf = new Float32Array(frameLines);
-      lineBuf = {
-        buffer: device.createBuffer({
-          label: 'fortress-lines',
-          size: Math.max(64, lf.byteLength),
-          usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST
-        }),
-        vertexCount: lf.length / 7
-      };
-      device.queue.writeBuffer(lineBuf.buffer, 0, lf);
+      lineGpuBuf = ensureGrowBuf(lineGpuBuf, lf.byteLength, GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST, 'fortress-lines');
+      device.queue.writeBuffer(lineGpuBuf, 0, lf);
+      lineBuf = { buffer: lineGpuBuf, vertexCount: lf.length / 7 };
     } else {
       lineBuf = null;
     }
 
     const aspect = width / Math.max(1, height);
+    const fovRad = (50 * Math.PI) / 180;
     const view = mat4LookAt(cameraEye, cameraTarget, [0, 1, 0]);
-    const proj = mat4PerspectiveWebGpu((50 * Math.PI) / 180, aspect, 0.25, 210.0);
+    const proj = mat4PerspectiveWebGpu(fovRad, aspect, 0.25, 210.0);
     const viewProj = mat4Mul(proj, view);
     const invViewProj = mat4Invert(viewProj);
     lastVP = viewProj;
@@ -398,38 +419,78 @@ export function createFortressRenderer(device, format, world, physics) {
       { pos: [21.5, 4.0, 9.5], radius: 3.8, tempK: 1720, intensity: 1.25, flicker: 0.06 }
     ];
 
-    pbr.renderFrame({
-      colorView,
-      width,
-      height,
-      viewProj,
-      invViewProj,
-      cameraPos: cameraEye,
-      timeS,
-      heatmapMode,
-      cutawayMaxY: activeZ + 2,
-      sunDir: [0.55, 0.78, 0.48],
-      shadowCenter: [FW_X * 0.5, 10.0, FW_Z * 0.5],
-      shadowExtent: 34.0,
-      fogDensity: 0.0055,
-      volIntensity: 1.4,
-      skyZenith: [0.09, 0.16, 0.36],
-      skyHorizon: [0.38, 0.46, 0.62],
-      groundCol: [0.12, 0.10, 0.09],
-      opaqueMeshes,
-      translucentMeshes: transPart ? [transPart] : [],
-      pointLights,
-      lineBuffer: lineBuf,
-      drawMpm: true,
-      drawVolumetric: true
-    });
+    if (stereoActive && width >= 2) {
+      const fwd = [cameraTarget[0] - cameraEye[0], cameraTarget[1] - cameraEye[1], cameraTarget[2] - cameraEye[2]];
+      // Diorama scale factor keeps tabletop miniature stereo depth rich & comfortable
+      const dioramaIpd = Math.max(0.28, (Number.isFinite(Number(ipdM)) ? Number(ipdM) : DEFAULT_IPD_M) * 8.5);
+      const poses = computeStereoEyePoses(cameraEye, fwd, [0, 1, 0], dioramaIpd);
+      const halfAspect = Math.max(0.25, Math.floor(width * 0.5) / Math.max(1, height));
+      const projS = mat4PerspectiveWebGpu(fovRad, halfAspect, 0.25, 210.0);
+      const lTgt = [cameraTarget[0] - poses.right[0] * dioramaIpd * 0.5, cameraTarget[1] - poses.right[1] * dioramaIpd * 0.5, cameraTarget[2] - poses.right[2] * dioramaIpd * 0.5];
+      const rTgt = [cameraTarget[0] + poses.right[0] * dioramaIpd * 0.5, cameraTarget[1] + poses.right[1] * dioramaIpd * 0.5, cameraTarget[2] + poses.right[2] * dioramaIpd * 0.5];
+      const lVP = mat4Mul(projS, mat4LookAt(poses.leftEye, lTgt, poses.up));
+      const rVP = mat4Mul(projS, mat4LookAt(poses.rightEye, rTgt, poses.up));
+      pbr.renderStereoFrame({
+        colorView,
+        width,
+        height,
+        left: { viewProj: lVP, invViewProj: mat4Invert(lVP), cameraPos: poses.leftEye },
+        right: { viewProj: rVP, invViewProj: mat4Invert(rVP), cameraPos: poses.rightEye },
+        timeS,
+        heatmapMode,
+        cutawayMaxY: activeZ + 2,
+        sunDir: [0.55, 0.78, 0.48],
+        shadowCenter: [FW_X * 0.5, 10.0, FW_Z * 0.5],
+        shadowExtent: 34.0,
+        fogDensity: 0.0055,
+        volIntensity: 1.4,
+        skyZenith: [0.09, 0.16, 0.36],
+        skyHorizon: [0.38, 0.46, 0.62],
+        groundCol: [0.12, 0.10, 0.09],
+        opaqueMeshes,
+        translucentMeshes: transPart ? [transPart] : [],
+        pointLights,
+        lineBuffer: lineBuf,
+        drawMpm: true,
+        drawVolumetric: true
+      });
+    } else {
+      pbr.renderFrame({
+        colorView,
+        width,
+        height,
+        viewProj,
+        invViewProj,
+        cameraPos: cameraEye,
+        timeS,
+        heatmapMode,
+        cutawayMaxY: activeZ + 2,
+        sunDir: [0.55, 0.78, 0.48],
+        shadowCenter: [FW_X * 0.5, 10.0, FW_Z * 0.5],
+        shadowExtent: 34.0,
+        fogDensity: 0.0055,
+        volIntensity: 1.4,
+        skyZenith: [0.09, 0.16, 0.36],
+        skyHorizon: [0.38, 0.46, 0.62],
+        groundCol: [0.12, 0.10, 0.09],
+        opaqueMeshes,
+        translucentMeshes: transPart ? [transPart] : [],
+        pointLights,
+        lineBuffer: lineBuf,
+        drawMpm: true,
+        drawVolumetric: true
+      });
+    }
   }
 
   function dispose() {
     destroyPart(opaquePart);
     destroyPart(transPart);
-    destroyPart(dynPart);
-    try { lineBuf?.buffer?.destroy?.(); } catch {}
+    try { dynVertBuf?.destroy?.(); } catch {}
+    try { dynIdxBuf?.destroy?.(); } catch {}
+    try { lineGpuBuf?.destroy?.(); } catch {}
+    dynVertBuf = null; dynIdxBuf = null; lineGpuBuf = null;
+    dynPart = null; lineBuf = null;
     pbr.dispose();
   }
 

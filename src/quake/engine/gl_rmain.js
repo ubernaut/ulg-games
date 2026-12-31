@@ -1274,7 +1274,8 @@ export function R_RenderView() {
 	// Present the frame via Three.js (supports true side-by-side stereo preview with IPD offset)
 	if ( renderer && scene && camera ) {
 
-		if ( isSbsStereoActive() && isXRActive() === false ) {
+		const cssW = renderer.domElement.clientWidth || window.innerWidth || 1280;
+		if ( isSbsStereoActive() && isXRActive() === false && cssW >= 2 ) {
 
 			if ( ! _sbsTempCam ) {
 
@@ -1286,7 +1287,6 @@ export function R_RenderView() {
 			const fullW = renderer.domElement.width || 1280;
 			const fullH = renderer.domElement.height || 720;
 			const halfW = Math.floor( fullW * 0.5 );
-			const cssW = renderer.domElement.clientWidth || window.innerWidth || 1280;
 			const cssH = renderer.domElement.clientHeight || window.innerHeight || 720;
 			const cssHalfW = Math.floor( cssW * 0.5 );
 			const halfIpdQ = getSbsIpdM() * 0.5 * XR_SCALE;

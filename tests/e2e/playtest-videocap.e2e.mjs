@@ -188,7 +188,12 @@ test('Videocap playtest: ULG-Fortress LLM boot, pan, Z-slice, floodgate, chat & 
   await page.waitForTimeout(1600);
   await page.keyboard.press('KeyV');
   await page.waitForTimeout(700);
-  await page.evaluate(() => window.__ULG_FORTRESS__.setVisorPreset('vis'));
+  await page.evaluate(() => {
+    window.__ULG_FORTRESS__.setVisorPreset('vis');
+    window.__ULG_FORTRESS__.webxr.setStereoPreview(true);
+  });
+  await page.waitForTimeout(1600);
+  await page.evaluate(() => window.__ULG_FORTRESS__.webxr.setStereoPreview(false));
   await page.waitForTimeout(300);
 
   const info = await page.evaluate(() => ({

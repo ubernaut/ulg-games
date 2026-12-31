@@ -38,7 +38,7 @@ import { createQuakeDecalManager } from './ulgQuakeDecals.js';
 import { createQuakeVfxManager } from './ulgQuakeVfx.js';
 import { createFallbackSlipgateArena } from './ulgQuakeFallbackArena.js';
 import { createUlgWebXrManager } from '../shared/ulgWebXr.js';
-import { XR_Init, isXRActive, setSbsStereoActive, setSbsIpdM } from './engine/webxr.js';
+import { XR_Init, isXRActive, setSbsStereoActive, setSbsIpdM, setVirtualXrMove } from './engine/webxr.js';
 import { Key_Event, K_SPACE } from './engine/keys.js';
 import { YAW } from './engine/quakedef.js';
 
@@ -786,13 +786,10 @@ async function main() {
           Key_Event(K_SPACE, xrIn.jump);
           lastXrJump = xrIn.jump;
         }
-        if (xrManager.isStereoActive() && !isXRActive() && (xrIn.moveX !== 0 || xrIn.moveY !== 0) && sv?.edicts?.[1]?.v?.origin) {
-          const fl = Math.hypot(vpn[0], vpn[1]) || 1;
-          const fx = vpn[0] / fl, fy = vpn[1] / fl;
-          const rx = fy, ry = -fx;
-          const spd = 220 * dt;
-          sv.edicts[1].v.origin[0] += (fx * xrIn.moveY + rx * xrIn.moveX) * spd;
-          sv.edicts[1].v.origin[1] += (fy * xrIn.moveY + ry * xrIn.moveX) * spd;
+        if (xrManager.getMode() === 'stereo-preview' && !isXRActive() && (xrIn.moveX !== 0 || xrIn.moveY !== 0)) {
+          setVirtualXrMove(xrIn.moveX, xrIn.moveY);
+        } else {
+          setVirtualXrMove(0, 0);
         }
         if (xrIn.fire && !lastXrFire) triggerTestBlast();
         if (xrIn.altFire && !lastXrAlt) triggerLightningArc();
@@ -801,6 +798,7 @@ async function main() {
         lastXrAlt = xrIn.altFire;
         lastXrVisor = xrIn.buttonB;
       } else {
+        setVirtualXrMove(0, 0);
         if (lastXrJump) Key_Event(K_SPACE, false);
         lastXrFire = false;
         lastXrAlt = false;

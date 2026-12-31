@@ -89,10 +89,26 @@ test('ULG-Fortress M4 runs full PeerCompute Agent OS, dwarf conversations, flood
   expect(finalState.physicsStats.telemetry.totalSpawned).toBeGreaterThan(0);
   await page.screenshot({ path: 'test-results/fortress-03-cavein-physics.png' });
 
-  // Switch to Thermal IR EM-spectrum visor
+  // Switch to Thermal IR EM-spectrum visor, then stereoscopic tabletop diorama SBS preview
   await page.evaluate(() => window.__ULG_FORTRESS__.setVisorPreset('ir'));
   await page.waitForTimeout(700);
   await page.screenshot({ path: 'test-results/fortress-04-thermal-visor.png' });
+
+  await page.evaluate(() => {
+    window.__ULG_FORTRESS__.setVisorPreset('vis');
+    window.__ULG_FORTRESS__.webxr.setStereoPreview(true);
+  });
+  await page.waitForTimeout(500);
+  const xrFort = await page.evaluate(() => ({
+    mode: window.__ULG_FORTRESS__.webxr.getMode(),
+    stereo: window.__ULG_FORTRESS__.webxr.isStereoActive(),
+    uncapturedErrors: window.__ULG_FORTRESS__.uncapturedErrors
+  }));
+  expect(xrFort.mode).toBe('stereo-preview');
+  expect(xrFort.stereo).toBe(true);
+  expect(xrFort.uncapturedErrors).toEqual([]);
+  await page.screenshot({ path: 'test-results/fortress-05-sbs-stereo.png' });
+  await page.evaluate(() => window.__ULG_FORTRESS__.webxr.setStereoPreview(false));
 
   expect(pageErrors, `pageErrors: ${pageErrors.join('\n')}`).toEqual([]);
   const fatal = consoleErrors.filter((e) => !e.includes('favicon'));
