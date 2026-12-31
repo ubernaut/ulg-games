@@ -47,6 +47,11 @@ test('ULG-Rash loads Pacific Coast Highway with live WebGPU sparks, nitro FVM pl
   await page.waitForTimeout(350);
   await page.screenshot({ path: 'test-results/roadrash-04-thermal-visor.png' });
 
+  const mutedOn = await page.evaluate(() => window.__ULG_ROADRASH__.toggleAudio());
+  const mutedOff = await page.evaluate(() => window.__ULG_ROADRASH__.toggleAudio());
+  expect(mutedOn).toBe(true);
+  expect(mutedOff).toBe(false);
+
   expect(pageErrors, `pageErrors: ${pageErrors.join('\n')}`).toEqual([]);
   const fatalConsole = consoleErrors.filter((e) => !e.includes('favicon') && !e.includes('AudioContext'));
   expect(fatalConsole, `consoleErrors: ${fatalConsole.join('\n')}`).toEqual([]);

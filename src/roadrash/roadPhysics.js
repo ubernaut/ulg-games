@@ -88,6 +88,8 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
     busted: false,
     finished: false,
     finishTimeS: 0,
+    finishPosition: 0,
+    lastPrizeCash: 0,
     cash: 250,
     topSpeedMs: 74, // ~165 MPH
     ownedUpgrades: new Set(),
@@ -381,7 +383,10 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
         player.finishTimeS = simTimeS;
         const pos = getPosition();
         const prize = Math.round(track.prizeCash * Math.max(0.15, (13 - pos) / 12));
+        player.finishPosition = pos;
+        player.lastPrizeCash = prize;
         player.cash += prize;
+        emit({ kind: 'finish', position: pos, prize, finishTimeS: simTimeS });
         emit({ kind: 'banner', text: `FINISH #${pos}! +$${prize}` });
       }
     }
@@ -432,11 +437,27 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
         r.laneTimer = 1.8 + Math.random() * 2.5;
         r.targetLane = (Math.random() - 0.5) * (ROAD_HALF_WIDTH_M * 1.45);
       }
+      // Lane-split proactively around oncoming & slower same-lane traffic
+      let avoidLane = r.targetLane;
+      let nearestCarDs = Infinity;
+      for (let ci = 0; ci < traffic.length; ci += 1) {
+        const car = traffic[ci];
+        if (car.wreckTimer > 0) continue;
+        const dsCar = car.s - r.s;
+        if (dsCar >= -4 && dsCar <= 42 && Math.abs(car.lateral - r.lateral) < 2.25 && dsCar < nearestCarDs) {
+          nearestCarDs = dsCar;
+          const escapeDir = car.lateral > 0 ? -1 : 1;
+          avoidLane = Math.max(
+            -(ROAD_HALF_WIDTH_M - 1.3),
+            Math.min(ROAD_HALF_WIDTH_M - 1.3, car.lateral + escapeDir * 3.6)
+          );
+        }
+      }
       const targetSpd = 38 + r.skill * 24 + (r.s < player.s - 30 ? 8 : (r.s > player.s + 140 ? -6 : 0));
       r.speedMs += (targetSpd - r.speedMs) * 1.4 * dt;
       r.s = Math.min(track.lengthM, r.s + r.speedMs * dt);
       r.wheelAngle += (r.speedMs / 0.34) * dt;
-      const steerR = Math.max(-1, Math.min(1, (r.targetLane - r.lateral) * 0.45));
+      const steerR = Math.max(-1, Math.min(1, (avoidLane - r.lateral) * 0.65));
       r.lateralVel += (steerR * 6.0 - r.lateralVel * 4.0) * dt;
       r.lateral += r.lateralVel * dt;
       r.lateral = Math.max(-(ROAD_HALF_WIDTH_M + 1.2), Math.min(ROAD_HALF_WIDTH_M + 1.2, r.lateral));
@@ -530,7 +551,10 @@ export function createRoadRashSimulation(track, { onEvent = null } = {}) {
       stolenWeapons,
       fenceBreaks,
       busted: player.busted,
-      finished: player.finished
+      finished: player.finished,
+      finishPosition: player.finishPosition,
+      finishTimeS: player.finishTimeS,
+      lastPrizeCash: player.lastPrizeCash
     };
   }
 

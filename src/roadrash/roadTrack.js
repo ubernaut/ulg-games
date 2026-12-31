@@ -9,6 +9,8 @@ export const ROAD_HALF_WIDTH_M = ROAD_WIDTH_M * 0.5;
 export const ROAD_SHOULDER_M = 2.8;
 export const TRACK_STEP_M = 4.0;
 
+export const ROAD_TRACK_ORDER = Object.freeze(['pacific', 'sierra', 'redwood']);
+
 export const ROAD_TRACKS = Object.freeze({
   pacific: Object.freeze({
     id: 'pacific',

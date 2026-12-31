@@ -336,6 +336,35 @@ html, body {
   color: #94a3b8;
 }
 
+.finish-stats {
+  padding: 12px 14px 4px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: #e2e8f0;
+}
+.finish-stat {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+.finish-stat span {
+  display: block;
+  font-size: 9.5px;
+  color: #94a3b8;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.finish-actions {
+  padding: 12px 14px 14px;
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  gap: 8px;
+}
+
 @media (max-width: 720px) {
   .rash-dash {
     grid-template-columns: 74px 128px 124px 72px;

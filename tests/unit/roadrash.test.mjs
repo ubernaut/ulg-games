@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRoadTrack, sampleTrackAt, ROAD_TRACKS } from '../../src/roadrash/roadTrack.js';
+import { ROAD_TRACK_ORDER, buildRoadTrack, sampleTrackAt, ROAD_TRACKS } from '../../src/roadrash/roadTrack.js';
 import {
   getRoadRashMaterialBank,
   createRoadRashSimulation
@@ -75,4 +75,36 @@ test('ULG-Rash simulates acceleration, nitro thrust, combat weapon steal, wipeou
   const up = sim.buyUpgrade('exhaust');
   assert.equal(up.ok, true);
   assert.ok(sim.player.topSpeedMs > 80);
+
+  // Track progression order covers all 3 highways
+  assert.deepEqual(ROAD_TRACK_ORDER, ['pacific', 'sierra', 'redwood']);
+
+  // Rival lane-splitting steers around an oncoming car dead ahead
+  const rSplit = sim.rivals[2];
+  const carBlock = sim.traffic[0];
+  rSplit.wipeoutTimer = 0;
+  rSplit.s = 300;
+  rSplit.lateral = 0.0;
+  rSplit.lateralVel = 0;
+  rSplit.targetLane = 0.0;
+  rSplit.laneTimer = 10;
+  carBlock.wreckTimer = 0;
+  carBlock.s = 320;
+  carBlock.lateral = 0.0;
+  carBlock.speedMs = 0;
+  for (let i = 0; i < 30; i += 1) sim.step(1 / 60, {});
+  assert.ok(Math.abs(rSplit.lateral) > 0.35, `Expected rival to lane-split away from car, got lat=${rSplit.lateral}`);
+
+  // Crossing finish line emits finish event & awards cash prize
+  sim.player.wipeoutTimer = 0;
+  sim.player.busted = false;
+  sim.player.finished = false;
+  sim.player.s = tr.lengthM - 7;
+  sim.player.speedMs = 45;
+  const cashBefore = sim.player.cash;
+  sim.step(0.1, { throttle: 1 });
+  assert.equal(sim.player.finished, true);
+  assert.ok(sim.player.lastPrizeCash > 0);
+  assert.ok(sim.player.cash > cashBefore);
+  assert.ok(events.some((e) => e.kind === 'finish'));
 });

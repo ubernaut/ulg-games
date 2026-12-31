@@ -7,13 +7,14 @@
 //   - Live WebGPU MLS-MPM steel sparks / glass / wood debris + FVM nitro flames & crash fireballs
 
 import { mountTouchControls } from '../shared/touchControls.js';
-import { buildRoadTrack } from './roadTrack.js';
+import { ROAD_TRACK_ORDER, buildRoadTrack } from './roadTrack.js';
 import {
   RASH_UPGRADES,
   createRoadRashSimulation
 } from './roadPhysics.js';
 import { createRoadRashRenderer } from './roadRenderer.js';
 import { createRoadRashOverlay } from './roadOverlay.js';
+import { createRoadRashAudio } from './roadAudio.js';
 
 const VISOR_ORDER = ['vis', 'ir', 'uv', 'xray', 'radio'];
 const VISOR_CSS = {
@@ -31,9 +32,15 @@ async function main() {
   const physEl = document.getElementById('rash-phys-readout');
   const trackSelect = document.getElementById('track-select');
   const visorBtn = document.getElementById('btn-visor');
+  const audioBtn = document.getElementById('btn-audio');
   const garageModal = document.getElementById('rash-garage');
   const garageBody = document.getElementById('garage-body');
   const garageCash = document.getElementById('garage-cash');
+  const finishModal = document.getElementById('rash-finish');
+  const finishTitle = document.getElementById('finish-title');
+  const finishCash = document.getElementById('finish-cash');
+  const finishStats = document.getElementById('finish-stats');
+  const audio = createRoadRashAudio();
 
   const state = {
     ready: false,
@@ -51,12 +58,16 @@ async function main() {
     physicsTelemetry: null,
     fps: 0,
     frames: 0,
+    audioMuted: false,
+    finishState: null,
     triggerNitro: null,
     triggerAttack: null,
     triggerKick: null,
     triggerCrashDemo: null,
     setVisor: null,
+    toggleAudio: null,
     selectTrack: null,
+    nextTrack: null,
     buyUpgrade: null,
     restartRace: null
   };
@@ -122,6 +133,35 @@ async function main() {
   const cycleVisor = () => setVisor(VISOR_ORDER[(VISOR_ORDER.indexOf(state.visorPreset) + 1) % VISOR_ORDER.length]);
   state.setVisor = setVisor;
 
+  const showFinishModal = (snap) => {
+    if (!finishModal || state.finishState) return;
+    const isBusted = Boolean(snap.busted && !snap.finished);
+    state.finishState = isBusted ? 'busted' : 'finished';
+    if (finishTitle) {
+      finishTitle.textContent = isBusted ? 'BUSTED!' : `FINISH #${snap.finishPosition || snap.position}!`;
+    }
+    if (finishCash) finishCash.textContent = `$${snap.cash}`;
+    if (finishStats) {
+      const timeS = (snap.finishTimeS || snap.simTimeS || 0).toFixed(1);
+      const moneyRow = isBusted ? '−$100 FINE' : `+$${snap.lastPrizeCash || 0}`;
+      finishStats.innerHTML =
+        `<div class="finish-stat"><span>Rank</span>#${snap.finishPosition || snap.position} / ${snap.totalRacers}</div>` +
+        `<div class="finish-stat"><span>Time</span>${timeS} s</div>` +
+        `<div class="finish-stat"><span>${isBusted ? 'Penalty' : 'Prize'}</span>${moneyRow}</div>` +
+        `<div class="finish-stat"><span>Hits / Stolen</span>${snap.combatHits} / ${snap.stolenWeapons || 0}</div>`;
+    }
+    finishModal.classList.remove('hidden');
+  };
+
+  const toggleAudio = () => {
+    audio.unlock();
+    state.audioMuted = audio.toggleMute();
+    if (audioBtn) audioBtn.textContent = `Sound: ${state.audioMuted ? 'OFF' : 'ON'}`;
+    return state.audioMuted;
+  };
+  state.toggleAudio = toggleAudio;
+
+  let lastGear = 1;
   function bootTrack(trackId) {
     const prevCash = sim?.player?.cash ?? 250;
     const prevUpgrades = sim?.player?.ownedUpgrades ? new Set(sim.player.ownedUpgrades) : null;
@@ -130,15 +170,28 @@ async function main() {
     if (container) container.querySelectorAll('canvas:not(#ulg-rash-overlay)').forEach((c) => c.remove());
 
     state.trackId = trackId;
+    state.finishState = null;
+    lastGear = 1;
+    finishModal?.classList.add('hidden');
     if (trackSelect) trackSelect.value = trackId;
     const track = buildRoadTrack(trackId);
     sim = createRoadRashSimulation(track, {
       onEvent(ev) {
         if (ev.kind === 'banner') showBanner(ev.text, 2.2);
-        else {
+        else if (ev.kind === 'finish') {
+          audio.playFinishFanfare();
+          showFinishModal(sim.getHudSnapshot());
+        } else {
           overlay?.spawnEventBurst(ev);
-          if (ev.kind === 'car_crash' || ev.kind === 'wipeout') renderer3d?.addShake(0.42);
-          else if (ev.kind === 'melee_hit') renderer3d?.addShake(0.16);
+          if (ev.kind === 'car_crash' || ev.kind === 'wipeout') {
+            renderer3d?.addShake(0.42);
+            audio.playCrash();
+          } else if (ev.kind === 'melee_hit') {
+            renderer3d?.addShake(0.16);
+            audio.playMeleeHit(Boolean(ev.metallic));
+          } else if (ev.kind === 'wood_break') {
+            audio.playWoodBreak();
+          }
         }
       }
     });
@@ -157,12 +210,26 @@ async function main() {
 
   bootTrack('pacific');
 
+  const nextTrack = () => {
+    const idx = Math.max(0, ROAD_TRACK_ORDER.indexOf(state.trackId));
+    const nextId = ROAD_TRACK_ORDER[(idx + 1) % ROAD_TRACK_ORDER.length];
+    bootTrack(nextId);
+    return nextId;
+  };
+  state.nextTrack = nextTrack;
+
+  const unlockAudioOnce = () => { audio.unlock(); };
+  window.addEventListener('keydown', unlockAudioOnce, { once: true });
+  window.addEventListener('mousedown', unlockAudioOnce, { once: true });
+  window.addEventListener('touchstart', unlockAudioOnce, { once: true });
+
   const keys = new Set();
   window.addEventListener('keydown', (e) => {
     keys.add(e.code);
     if (e.code === 'Space') { e.preventDefault(); sim?.triggerAttack(); }
     if (e.code === 'KeyK') sim?.triggerKick();
     if (e.code === 'KeyV') cycleVisor();
+    if (e.code === 'KeyM') toggleAudio();
     if (e.code === 'KeyG') { garageModal?.classList.toggle('hidden'); renderGarage(); }
   });
   window.addEventListener('keyup', (e) => keys.delete(e.code));
@@ -185,7 +252,15 @@ async function main() {
   document.getElementById('btn-garage-close')?.addEventListener('click', () => garageModal?.classList.add('hidden'));
   document.getElementById('btn-nitro')?.addEventListener('click', () => { autoNitroTimer = 1.6; });
   document.getElementById('btn-visor')?.addEventListener('click', cycleVisor);
+  audioBtn?.addEventListener('click', toggleAudio);
   document.getElementById('btn-reset')?.addEventListener('click', () => bootTrack(state.trackId));
+  document.getElementById('btn-next-track')?.addEventListener('click', nextTrack);
+  document.getElementById('btn-finish-replay')?.addEventListener('click', () => bootTrack(state.trackId));
+  document.getElementById('btn-finish-garage')?.addEventListener('click', () => {
+    finishModal?.classList.add('hidden');
+    garageModal?.classList.remove('hidden');
+    renderGarage();
+  });
   trackSelect?.addEventListener('change', (e) => bootTrack(e.target.value));
 
   mountTouchControls({
@@ -241,6 +316,24 @@ async function main() {
     sim.step(dt, { throttle, brake, steer, nitro });
     const camPose = renderer3d.render(dt);
     overlay?.updateAndRender({ dtS: dt, ...camPose });
+
+    const curGear = Math.max(1, Math.min(6, Math.floor(sim.player.speedMs / 13) + 1));
+    if (curGear !== lastGear) {
+      if (curGear > lastGear) audio.playGearShift();
+      lastGear = curGear;
+    }
+    audio.update({
+      speedMs: sim.player.speedMs,
+      gear: curGear,
+      rpmPct: Math.min(100, ((sim.player.speedMs % 16) / 16) * 85 + (nitro ? 15 : 0)),
+      nitroActive: Boolean(sim.player.nitroActive),
+      wipeout: sim.player.wipeoutTimer > 0,
+      copDistM: Math.abs(sim.cop.s - sim.player.s),
+      dtS: dt
+    });
+    if ((sim.player.busted || sim.player.finished) && !state.finishState) {
+      showFinishModal(sim.getHudSnapshot());
+    }
 
     state.frames += 1;
     fpsAccum += dt; fpsCount += 1;

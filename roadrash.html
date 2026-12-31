@@ -39,8 +39,9 @@
         </div>
         <div class="hud-btn-row">
           <button id="btn-visor" class="hud-btn">Visor: VIS</button>
-          <button id="btn-reset" class="hud-btn">Restart Race</button>
+          <button id="btn-audio" class="hud-btn">Sound: ON</button>
         </div>
+        <button id="btn-reset" class="hud-btn">Restart Race</button>
       </div>
     </div>
   </div>
@@ -79,6 +80,22 @@
         <button id="btn-garage-close" class="hud-btn-mini">×</button>
       </div>
       <div id="garage-body" class="garage-body"></div>
+    </div>
+  </div>
+
+  <!-- Race Finish / Busted Modal -->
+  <div id="rash-finish" class="rash-modal hidden">
+    <div class="garage-card finish-card">
+      <div class="garage-head">
+        <span id="finish-title">FINISH #1!</span>
+        <span id="finish-cash" class="garage-cash">$250</span>
+      </div>
+      <div class="finish-stats" id="finish-stats"></div>
+      <div class="finish-actions">
+        <button id="btn-next-track" class="hud-btn hud-btn-accent">Next Track</button>
+        <button id="btn-finish-garage" class="hud-btn">Bike Garage</button>
+        <button id="btn-finish-replay" class="hud-btn">Replay Track</button>
+      </div>
     </div>
   </div>
 
