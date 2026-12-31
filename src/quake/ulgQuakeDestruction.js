@@ -495,15 +495,21 @@ export function createQuakeDestructionManager({
         if (nextStage > (cell.crackStage || 0)) {
           cell.crackStage = nextStage;
           const surf = cell.surfaces[0];
-          if (!surf.carved && surf.vertsQ?.length >= 9) {
-            onDecalCallback({
-              posQ: cell.posQ,
-              normalQ: estimateSurfaceNormalQ(surf, originOffsetQ),
-              matKey: cell.matKey,
-              weaponKind: 'fracture',
-              radiusQ: 32 + nextStage * 18,
-              carved: false
-            });
+          const maxSpan = surf ? Math.max(surf.maxQ[0] - surf.minQ[0], surf.maxQ[1] - surf.minQ[1], surf.maxQ[2] - surf.minQ[2]) : 999;
+          if (surf && !surf.carved && maxSpan <= 180 && surf.vertsQ?.length >= 9) {
+            const normalQ = estimateSurfaceNormalQ(surf, originOffsetQ);
+            const v0x = surf.vertsQ[0], v0y = surf.vertsQ[1], v0z = surf.vertsQ[2];
+            const sd = (cell.posQ[0] - v0x) * normalQ[0] + (cell.posQ[1] - v0y) * normalQ[1] + (cell.posQ[2] - v0z) * normalQ[2];
+            if (Math.abs(sd) <= 10) {
+              onDecalCallback({
+                posQ: [cell.posQ[0] - normalQ[0] * sd, cell.posQ[1] - normalQ[1] * sd, cell.posQ[2] - normalQ[2] * sd],
+                normalQ,
+                matKey: cell.matKey,
+                weaponKind: 'fracture',
+                radiusQ: 24 + nextStage * 12,
+                carved: false
+              });
+            }
           }
         }
       }
@@ -652,6 +658,13 @@ export function createQuakeDestructionManager({
       rebuildOccupancyGrid();
     }
 
+    let liquidReaction = null;
+    if (hitSurf?.texName) {
+      const tn = hitSurf.texName.toLowerCase();
+      if ((tn.includes('water') || tn.includes('wat')) && weaponKind !== 'bullet') liquidReaction = 'steam';
+      else if (tn.includes('slime') && weaponKind !== 'bullet') liquidReaction = 'caustic';
+    }
+
     if (onImpactCallback && impactDepth < 3) {
       impactDepth += 1;
       try {
@@ -660,7 +673,8 @@ export function createQuakeDestructionManager({
           radiusQ: r,
           peakPressurePa: effPressurePa,
           heatDeltaK: weaponKind === 'explosion' ? 650 : 280,
-          weaponKind
+          weaponKind,
+          liquidReaction
         });
       } finally {
         impactDepth -= 1;

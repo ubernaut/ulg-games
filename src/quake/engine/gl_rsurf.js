@@ -347,6 +347,41 @@ _getWaterMaterial
 Returns a cached material for water/turb surfaces. Keyed by texture object.
 ================
 */
+let _waterWaveNormal = null;
+function getWaterWaveNormalMap() {
+
+	if ( _waterWaveNormal ) return _waterWaveNormal;
+	const sz = 64;
+	const data = new Uint8Array( sz * sz * 4 );
+	for ( let y = 0; y < sz; y ++ ) {
+
+		for ( let x = 0; x < sz; x ++ ) {
+
+			const u = ( x / sz ) * Math.PI * 2;
+			const v = ( y / sz ) * Math.PI * 2;
+			const dx = Math.cos( u * 2 + v ) * 0.32 + Math.cos( u * 3 - v * 2 ) * 0.16;
+			const dy = Math.cos( v * 2 - u ) * 0.28 + Math.sin( u + v * 3 ) * 0.14;
+			const inv = 1 / Math.hypot( - dx, dy, 1.0 );
+			const o = ( y * sz + x ) * 4;
+			data[ o ] = Math.round( ( - dx * inv * 0.5 + 0.5 ) * 255 );
+			data[ o + 1 ] = Math.round( ( dy * inv * 0.5 + 0.5 ) * 255 );
+			data[ o + 2 ] = Math.round( ( inv * 0.5 + 0.5 ) * 255 );
+			data[ o + 3 ] = 255;
+
+		}
+
+	}
+
+	const tex = new THREE.DataTexture( data, sz, sz, THREE.RGBAFormat );
+	tex.colorSpace = THREE.NoColorSpace;
+	tex.wrapS = THREE.RepeatWrapping;
+	tex.wrapT = THREE.RepeatWrapping;
+	tex.needsUpdate = true;
+	_waterWaveNormal = tex;
+	return tex;
+
+}
+
 function _getWaterMaterial( t, opacity ) {
 
 	// Use texture + opacity bucket as key
@@ -367,6 +402,10 @@ function _getWaterMaterial( t, opacity ) {
 		material = new THREE.MeshPhysicalMaterial( {
 			map: ( t && t.gl_texture ) ? t.gl_texture : null,
 			color: ( t && t.gl_texture ) ? 0xffffff : new THREE.Color( info.albedoHex ),
+			normalMap: isLava ? null : getWaterWaveNormalMap(),
+			normalScale: isLava ? new THREE.Vector2( 0, 0 ) : new THREE.Vector2( 0.42, 0.42 ),
+			clearcoat: isLava ? 0.0 : 1.0,
+			clearcoatRoughness: 0.08,
 			metalness: 0.0,
 			roughness: isLava ? 0.45 : 0.06,
 			ior: Math.max( 1.0, Math.min( 2.333, info.ior ) ),
@@ -374,10 +413,11 @@ function _getWaterMaterial( t, opacity ) {
 			opacity: isLava ? 1.0 : Math.max( 0.52, opacity ),
 			emissive: isLava ? new THREE.Color( 0xff4808 ) : ( isSlime ? new THREE.Color( 0x228818 ) : new THREE.Color( 0x000000 ) ),
 			emissiveMap: ( isLava && t && t.gl_texture ) ? t.gl_texture : null,
-			emissiveIntensity: isLava ? 1.65 : ( isSlime ? 0.45 : 0.0 ),
+			emissiveIntensity: isLava ? 1.55 : ( isSlime ? 0.45 : 0.0 ),
 			side: THREE.DoubleSide
 		} );
 		material.userData.ulgMatKey = matKey;
+		material.userData.isLava = isLava;
 		_waterMaterialCache.set( cacheKey, material );
 
 	}
@@ -2061,6 +2101,22 @@ export function R_BlendLightmaps() {
 export function R_DrawWaterSurfaces() {
 
 	const cl_ref = cl;
+	const tNow = cl ? cl.time : 0;
+	if ( _waterWaveNormal ) {
+
+		_waterWaveNormal.offset.set( tNow * 0.14, tNow * 0.09 );
+
+	}
+
+	for ( const wm of _waterMaterialCache.values() ) {
+
+		if ( wm.userData.isLava ) {
+
+			wm.emissiveIntensity = 1.45 + 0.35 * Math.sin( tNow * 3.2 );
+
+		}
+
+	}
 
 	if ( r_wateralpha.value === 1.0 && gl_texsort.value )
 		return;

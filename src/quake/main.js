@@ -267,8 +267,13 @@ async function main() {
         onBlastFluid(payload) {
           overlay?.physics?.injectBlastAndThermal({ ...payload, impulseScale: 0.00025 });
         },
-        onImpact({ posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind }) {
+        onImpact({ posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind, liquidReaction }) {
           propsManager?.damagePropsAt(posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind);
+          if (liquidReaction === 'steam') {
+            for (let i = 0; i < 4; i += 1) vfxManager?.spawnSmokePuff(posQ, 44, 0xdbeafe, 0.56, 42);
+          } else if (liquidReaction === 'caustic') {
+            for (let i = 0; i < 3; i += 1) vfxManager?.spawnSmokePuff(posQ, 38, 0x4ade80, 0.52, 34);
+          }
           if (weaponKind === 'explosion' || weaponKind === 'lightning') {
             vfxManager?.spawnExplosionVfx(posQ, radiusQ, weaponKind);
           } else {
@@ -395,8 +400,13 @@ async function main() {
       onBlastFluid(payload) {
         overlay?.physics?.injectBlastAndThermal({ ...payload, impulseScale: 0.00025 });
       },
-      onImpact({ posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind }) {
+      onImpact({ posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind, liquidReaction }) {
         propsManager?.damagePropsAt(posQ, radiusQ, peakPressurePa, heatDeltaK, weaponKind);
+        if (liquidReaction === 'steam') {
+          for (let i = 0; i < 4; i += 1) vfxManager.spawnSmokePuff(posQ, 44, 0xdbeafe, 0.56, 42);
+        } else if (liquidReaction === 'caustic') {
+          for (let i = 0; i < 3; i += 1) vfxManager.spawnSmokePuff(posQ, 38, 0x4ade80, 0.52, 34);
+        }
         if (weaponKind === 'explosion' || weaponKind === 'lightning') {
           vfxManager.spawnExplosionVfx(posQ, radiusQ, weaponKind);
         } else {
