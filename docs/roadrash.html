@@ -4,15 +4,15 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>ULG-Rash — Combat Motorcycle Physics &amp; WebGPU Multiphysics</title>
-  <script type="module" crossorigin src="./assets/roadrash-BIvXPxvo.js"></script>
+  <script type="module" crossorigin src="./assets/roadrash-Z_BbLNKL.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/ulgGpuContext-BgGZhRtH.js">
+  <link rel="modulepreload" crossorigin href="./assets/RoomEnvironment-PI-XRu5N.js">
   <link rel="modulepreload" crossorigin href="./assets/compressibleMultiphaseFvmGpu-DLXy6yOa.js">
   <link rel="modulepreload" crossorigin href="./assets/ipcPpfContactGpu-D_QlEhKy.js">
   <link rel="modulepreload" crossorigin href="./assets/preload-helper-Tajvzt7p.js">
-  <link rel="modulepreload" crossorigin href="./assets/RoomEnvironment-PI-XRu5N.js">
   <link rel="modulepreload" crossorigin href="./assets/ulgPbrGpuRenderer-BNVGLWif.js">
   <link rel="modulepreload" crossorigin href="./assets/ulgWebXr-B38oBOTo.js">
-  <link rel="stylesheet" crossorigin href="./assets/roadrash-Brf_Ps9Z.css">
+  <link rel="stylesheet" crossorigin href="./assets/roadrash-BV0bNmKq.css">
 </head>
 <body class="rash-booting">
   <div id="rash-root"></div>
@@ -44,7 +44,7 @@
   <button id="impact-lens" hidden type="button" aria-label="Swap bike and rider cameras"></button>
   <div id="rash-banner" class="rash-banner" role="status"></div>
   <div id="rash-hint" class="rash-hint">
-    <span class="keys"><kbd>W</kbd> Gas <kbd>S</kbd> Brake <kbd>A D</kbd> Steer <kbd>↑ ↓ ← →</kbd> Lean <kbd>Shift</kbd> Nitro <kbd>Space</kbd> Strike <kbd>K</kbd> Kick <kbd>C</kbd> View</span>
+    <span class="keys"><kbd>W</kbd> Gas <kbd>S</kbd> Brake <kbd>A D</kbd> Steer <kbd>B</kbd> Countersteer <kbd>↑ ↓ ← →</kbd> Lean <kbd>Shift</kbd> Nitro <kbd>Space</kbd> Strike <kbd>K</kbd> Kick <kbd>C</kbd> View</span>
     <span class="pad-hint">LS Ride · RS Lean · RT Gas · LT Brake · A Strike · B Kick · X Nitro · Y View · RB Visor · Menu Garage</span>
     <span class="stick-hint">Left stick to ride · Right stick to lean</span>
   </div>
@@ -86,8 +86,8 @@
           <button id="btn-grid" class="hud-btn" title="Switch start type and restart the race" aria-pressed="true">Start · Rolling</button>
           <button id="btn-impact" class="hud-btn">Crash test</button>
         </div>
-        <button id="btn-counter" class="hud-btn" aria-pressed="false">Stick · Direct</button>
-        <small id="counter-tip" hidden>At speed, nudge the stick left to tip right. Ease it back as you lean. Keyboard steering stays direct.</small>
+        <button id="btn-counter" class="hud-btn" aria-pressed="false" aria-keyshortcuts="B" aria-describedby="counter-tip">Steering · Direct</button>
+        <small id="counter-tip" hidden>At speed, tap A or push the stick left to tip right. Tap D or push right to tip left. Release to catch the turn. Press B to switch modes.</small>
         <div id="xr-btn-slot" class="hud-xr-slot"></div>
         <div class="hud-btn-row">
           <button id="btn-reset" class="hud-btn">Restart race</button>
@@ -119,7 +119,7 @@
       <div class="dash-bar thin"><div id="dash-nitro-fill" class="dash-bar-fill nitro"></div></div>
     </div>
     <div class="dash-cell dash-condition">
-      <div class="dash-k">STATUS</div>
+      <div class="dash-k" id="steering-label">STATUS</div>
       <strong id="bike-state">Ready</strong>
       <div class="dash-sub">Nearby · <span id="rival-name">Clear</span></div>
     </div>
