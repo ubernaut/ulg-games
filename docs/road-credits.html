@@ -8,12 +8,17 @@ a{color:#ffbf58}h1,h2{color:white;line-height:1.15}h1{font-style:italic}h2{margi
 </style></head><body>
 <a href="./roadrash.html">← Ride</a>
 <h1>World roads</h1>
-<p>These are game adaptations of 100 real sections. Road lines and terrain are sampled, smoothed and locally graded. The course browser shows typical in-game pavement widths. They are estimates based on each section’s predominant road class. The inside of a tight switchback can be narrower. Surfaces, traffic, vegetation, weather and markings are approximations. Bridges and tunnels are represented on a single heightfield. Use this data for the game only. It cannot provide directions or road conditions.</p>
+<p>These are game adaptations of 100 real sections and three linked stages in Alaska. Road lines and terrain are sampled, smoothed and locally graded. The course browser shows typical in-game pavement widths. They are estimates based on each section’s predominant road class. The inside of a tight switchback can be narrower. Surfaces, traffic, vegetation, weather and markings are approximations. Bridges and tunnels are represented on a single heightfield. Use this data for the game only. It cannot provide directions or road conditions.</p>
 <h2>Roads</h2>
 <p>© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License 1.0</a>. Vector tiles from <a href="https://openfreemap.org">OpenFreeMap</a> · © <a href="https://openmaptiles.org">OpenMapTiles</a>. <a href="https://www.openstreetmap.org/fixthemap">Fix the map</a>.</p>
 <p>The derived road database is available under ODbL 1.0. Terrain samples retain their providers’ terms.</p>
 <p><a id="index" download="index.json">Course index</a> · <a id="data" download="roads.bin">Roads and elevation grids</a></p>
 <p>Each index entry gives a word offset into a little-endian signed 16-bit array. Read n triples of decimeter deltas in east, south and altitude from the starting coordinate and low elevation. Stations are four meters apart. The grid follows in row-major order in meters. Its first sample lies at offset minus origin divided by ten relative to the road start. Grid spacing is scale in meters.</p>
+<h2>Alaska</h2>
+<p>Ride the Seward and Sterling highways from Anchorage to Soldotna. The southbound AK 1 centerline uses the 1 January 2027 <a href="https://download.geofabrik.de/north-america/us/alaska.html">Geofabrik Alaska extract</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. The derived road database is available under <a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>. The elevation data has its own terms.</p>
+<p><a id="stages" download="alaska.json">Stage index</a> · <a id="alaska" download="alaska.bin">Shared Alaska roads and elevation grids</a></p>
+<p>Decompress the Alaska file with gzip and read little-endian signed 16-bit words. Starting at the index origin, add the first <i>samples</i> triples of east, south and altitude deltas in millimeters. Road stations are four meters apart. The <i>apron</i> grid follows, then a 129 by 129 grid per listed tile. Elevations use decimeters with horizontal differences reset on each new row.</p>
+<p>Alaska terrain uses the <a href="https://registry.opendata.aws/copernicus-dem/">Copernicus DEM GLO-30</a> under the <a href="https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf">Copernicus DEM license</a>. This adaptation was produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.</p>
 <h2>Terrain</h2>
 <p>Derived from <a href="https://registry.opendata.aws/terrain-tiles/">AWS Terrain Tiles</a> in Terrarium format. See the <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">elevation provider credits and licenses</a>.</p>
 <ul>
@@ -31,7 +36,7 @@ a{color:#ffbf58}h1,h2{color:white;line-height:1.15}h1{font-style:italic}h2{margi
 <p>Touring recommendations include <a href="https://www.bestbikingroads.com/top-100-motorcycle-roads.php">Best Biking Roads</a>, <a href="https://ridermagazine.com/50-best-motorcycle-roads-in-america/">Rider Magazine</a> and <a href="https://www.webbikeworld.com/best-motorcycle-roads/top-25-world/">webBikeWorld</a>. The selection and order are specific to this game.</p>
 <script>
 const params=new URLSearchParams(location.search)
-for(const key of ['data','index']){
+for(const key of ['data','index','alaska','stages']){
   const path=params.get(key)
   if(!path) continue
   const url=new URL(path,location.href)

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>ULG-Rash — Combat Motorcycle Physics &amp; WebGPU Multiphysics</title>
   <style>#race-startup{z-index:2147483646;color:#f8f3e8;background:#090f17;place-items:center;font:600 14px/1.4 system-ui,sans-serif;display:grid;position:fixed;inset:0}#race-startup .ignition{text-align:center;width:min(78vw,460px,108vh)}#race-startup svg{width:100%;display:block}#race-startup h1{letter-spacing:-.075em;margin:-.08em 0 .42em;font:oblique 1000 clamp(32px,min(14vw,20vh),90px)/1 system-ui,sans-serif;transform:skew(-5deg)}#race-startup em{color:#ffb139;font-style:inherit}#race-startup .line{background:#2c3745;height:4px;overflow:hidden;transform:skew(-24deg)}#race-startup .line:after{content:"";background:#ffb139;width:40%;height:100%;animation:1.3s ease-in-out infinite alternate throttle;display:block}#race-startup p{color:#bdc9d3;margin:1.2em 0 .6em;font-size:clamp(12px,3vw,16px)}#race-startup a{color:#ffd98e;padding:9px 16px;display:inline-block}#race-startup a[hidden]{display:none}#race-startup.failed .line:after{background:#f97642;width:100%;animation:none}@keyframes throttle{0%{transform:translate(0)}to{transform:translate(150%)}}@media (prefers-reduced-motion:reduce){#race-startup .line:after{width:100%;animation:none}}@media (height<=380px){#race-startup svg{display:none}}</style>
-  <script type="module" crossorigin src="./assets/roadrash-jrZSNHSQ.js"></script>
+  <script type="module" crossorigin src="./assets/roadrash-B_vLidS5.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/ulgGpuContext-BgGZhRtH.js">
   <link rel="modulepreload" crossorigin href="./assets/RoomEnvironment-CoRqpz2-.js">
   <link rel="modulepreload" crossorigin href="./assets/compressibleMultiphaseFvmGpu-DLXy6yOa.js">
@@ -13,7 +13,7 @@
   <link rel="modulepreload" crossorigin href="./assets/preload-helper-Tajvzt7p.js">
   <link rel="modulepreload" crossorigin href="./assets/ulgPbrGpuRenderer-BNVGLWif.js">
   <link rel="modulepreload" crossorigin href="./assets/ulgWebXr-B38oBOTo.js">
-  <link rel="stylesheet" crossorigin href="./assets/roadrash-W3RqVHLZ.css">
+  <link rel="stylesheet" crossorigin href="./assets/roadrash-eTLVuuXS.css">
 </head>
 <body class="rash-booting">
   <section id="race-startup" aria-label="Loading the ride">
@@ -91,7 +91,7 @@
       <button id="open-roads" type="button" title="Browse all roads" aria-label="Browse all roads">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
           <circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20M4 6q8 4 16 0M4 18q8-4 16 0"/>
-        </svg><span id="course-total">103</span>
+        </svg><span id="course-total">107</span>
       </button>
       <select id="track-select" aria-label="Choose highway">
         <option value="pacific">Pacific Coast Highway</option>
@@ -100,6 +100,7 @@
       </select>
     </div>
     <div class="route-meta"><span id="dash-time">0:00.0</span><span id="dash-dist">2.77 mi left</span></div>
+    <div id="dash-stage" hidden></div>
     <a id="world-credit" hidden target="_blank" rel="noopener">© OpenStreetMap · Map &amp; terrain credits</a>
     <div class="route-progress"><div id="dash-progress"></div></div>
   </div>
@@ -168,7 +169,7 @@
 
   <!-- Bike & Weapon Garage Modal -->
   <dialog id="road-book" aria-labelledby="road-title">
-    <header><h2 id="road-title">Road book</h2><span id="road-count"></span><button type="button" aria-label="Close course browser" id="close-roads">×</button></header>
+    <header><h2 id="road-title">Road book</h2><span id="road-count"></span><button id="alaska-race" type="button" aria-pressed="false">Alaska</button><button type="button" aria-label="Close course browser" id="close-roads">×</button></header>
     <div id="road-tools">
       <input type="search" id="road-find" placeholder="Search roads" aria-label="Road or country" autocomplete="off">
       <select id="road-biome" aria-label="Scenery"><option value="">Scenery</option></select>
@@ -182,6 +183,7 @@
       <div id="road-list" role="group" aria-label="Available roads"></div>
       <section id="road-preview">
         <div id="road-place"></div><h3 id="road-name"></h3>
+        <div id="road-stops" hidden></div>
         <canvas id="road-plot" width="804" height="442" aria-label="Route and elevation profile"></canvas>
         <div id="road-stats"></div>
         <button id="ride-road" type="button">Ride this road</button>
