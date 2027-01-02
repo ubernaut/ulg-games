@@ -4,27 +4,20 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>ULG-Rash — Combat Motorcycle Physics &amp; WebGPU Multiphysics</title>
-  <script type="module" crossorigin src="./assets/roadrash-Z_BbLNKL.js"></script>
+  <script type="module" crossorigin src="./assets/roadrash-DJWyuMxX.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/ulgGpuContext-BgGZhRtH.js">
-  <link rel="modulepreload" crossorigin href="./assets/RoomEnvironment-PI-XRu5N.js">
+  <link rel="modulepreload" crossorigin href="./assets/RoomEnvironment-CoRqpz2-.js">
   <link rel="modulepreload" crossorigin href="./assets/compressibleMultiphaseFvmGpu-DLXy6yOa.js">
   <link rel="modulepreload" crossorigin href="./assets/ipcPpfContactGpu-D_QlEhKy.js">
   <link rel="modulepreload" crossorigin href="./assets/preload-helper-Tajvzt7p.js">
   <link rel="modulepreload" crossorigin href="./assets/ulgPbrGpuRenderer-BNVGLWif.js">
   <link rel="modulepreload" crossorigin href="./assets/ulgWebXr-B38oBOTo.js">
-  <link rel="stylesheet" crossorigin href="./assets/roadrash-BV0bNmKq.css">
+  <link rel="stylesheet" crossorigin href="./assets/roadrash-W3RqVHLZ.css">
 </head>
 <body class="rash-booting">
   <div id="rash-root"></div>
   <div id="rash-sbs-divider" aria-hidden="true"></div>
   <div id="rash-labels" class="rash-labels"></div>
-  <div id="em-scale" class="em-scale hidden">
-    <div id="em-scale-title" class="em-scale-title">FLIR LWIR · 8–14 µm</div>
-    <div class="em-scale-row">
-      <div class="em-scale-bar"></div>
-      <div id="em-scale-ticks" class="em-scale-ticks"><span>1800 K</span><span>900 K</span><span>290 K</span></div>
-    </div>
-  </div>
   <div class="rash-radar-wrap">
     <button id="course-toggle" type="button" aria-label="Expand or collapse course map" aria-expanded="false">
       <span class="radar-lbl">MAP</span>
@@ -39,13 +32,14 @@
   <div id="limb-controls" role="status">
     <strong>Rider down</strong><span class="limb-keys">WASD arms · Arrows legs</span>
     <span class="limb-sticks">L stick arms · R stick legs</span>
+    <button id="limb-view" type="button" aria-pressed="false">Look around · V</button>
     <small>Release to recover</small>
   </div>
   <button id="impact-lens" hidden type="button" aria-label="Swap bike and rider cameras"></button>
   <div id="rash-banner" class="rash-banner" role="status"></div>
   <div id="rash-hint" class="rash-hint">
     <span class="keys"><kbd>W</kbd> Gas <kbd>S</kbd> Brake <kbd>A D</kbd> Steer <kbd>B</kbd> Countersteer <kbd>↑ ↓ ← →</kbd> Lean <kbd>Shift</kbd> Nitro <kbd>Space</kbd> Strike <kbd>K</kbd> Kick <kbd>C</kbd> View</span>
-    <span class="pad-hint">LS Ride · RS Lean · RT Gas · LT Brake · A Strike · B Kick · X Nitro · Y View · RB Visor · Menu Garage</span>
+    <span class="pad-hint">LS Ride · RS Lean · RT Gas · LT Brake · A Strike · B Kick · X Nitro · Y View · Menu Garage</span>
     <span class="stick-hint">Left stick to ride · Right stick to lean</span>
   </div>
 
@@ -76,7 +70,6 @@
       <div class="hud-actions">
         <div class="hud-btn-row">
           <button id="btn-cam" class="hud-btn">Cam: Chase</button>
-          <button id="btn-visor" class="hud-btn">Visor: VIS</button>
         </div>
         <div class="hud-btn-row">
           <button id="btn-audio" class="hud-btn">Sound: ON</button>
