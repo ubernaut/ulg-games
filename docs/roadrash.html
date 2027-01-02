@@ -5,15 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>ULG-Rash — Combat Motorcycle Physics &amp; WebGPU Multiphysics</title>
   <style>#race-startup{z-index:2147483646;color:#f8f3e8;background:#090f17;place-items:center;font:600 14px/1.4 system-ui,sans-serif;display:grid;position:fixed;inset:0}#race-startup .ignition{text-align:center;width:min(78vw,460px,108vh)}#race-startup svg{width:100%;display:block}#race-startup h1{letter-spacing:-.075em;margin:-.08em 0 .42em;font:oblique 1000 clamp(32px,min(14vw,20vh),90px)/1 system-ui,sans-serif;transform:skew(-5deg)}#race-startup em{color:#ffb139;font-style:inherit}#race-startup .line{background:#2c3745;height:4px;overflow:hidden;transform:skew(-24deg)}#race-startup .line:after{content:"";background:#ffb139;width:40%;height:100%;animation:1.3s ease-in-out infinite alternate throttle;display:block}#race-startup p{color:#bdc9d3;margin:1.2em 0 .6em;font-size:clamp(12px,3vw,16px)}#race-startup a{color:#ffd98e;padding:9px 16px;display:inline-block}#race-startup a[hidden]{display:none}#race-startup.failed .line:after{background:#f97642;width:100%;animation:none}@keyframes throttle{0%{transform:translate(0)}to{transform:translate(150%)}}@media (prefers-reduced-motion:reduce){#race-startup .line:after{width:100%;animation:none}}@media (height<=380px){#race-startup svg{display:none}}</style>
-  <script type="module" crossorigin src="./assets/roadrash-B_8HqQwX.js"></script>
+  <script type="module" crossorigin src="./assets/roadrash-FIqPzEqy.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/ulgGpuContext-BgGZhRtH.js">
   <link rel="modulepreload" crossorigin href="./assets/RoomEnvironment-CoRqpz2-.js">
-  <link rel="modulepreload" crossorigin href="./assets/compressibleMultiphaseFvmGpu-DLXy6yOa.js">
-  <link rel="modulepreload" crossorigin href="./assets/ipcPpfContactGpu-D_QlEhKy.js">
+  <link rel="modulepreload" crossorigin href="./assets/compressibleMultiphaseFvmGpu-tYoQsKle.js">
+  <link rel="modulepreload" crossorigin href="./assets/ipcPpfContactGpu-s5yvl_ie.js">
   <link rel="modulepreload" crossorigin href="./assets/preload-helper-Tajvzt7p.js">
-  <link rel="modulepreload" crossorigin href="./assets/ulgPbrGpuRenderer-BNVGLWif.js">
+  <link rel="modulepreload" crossorigin href="./assets/ulgPbrGpuRenderer-DOjn7jaz.js">
   <link rel="modulepreload" crossorigin href="./assets/ulgWebXr-B38oBOTo.js">
-  <link rel="stylesheet" crossorigin href="./assets/roadrash-eTLVuuXS.css">
+  <link rel="stylesheet" crossorigin href="./assets/roadrash-emAcoP_p.css">
 </head>
 <body class="rash-booting">
   <section id="race-startup" aria-label="Loading the ride">
@@ -160,11 +160,11 @@
       <strong id="bike-state">Ready</strong>
       <div class="dash-sub">Nearby · <span id="rival-name">Clear</span></div>
     </div>
-    <div class="dash-cell dash-gear">
-      <div class="dash-k">WEAPON</div>
-      <div class="dash-weapon" id="dash-weapon">FIST</div>
-      <div class="dash-cash" id="dash-cash">$250</div>
-    </div>
+    <button type="button" class="dash-cell dash-gear" id="swap-weapon" aria-label="Swap carried weapon" disabled>
+      <span class="dash-k" id="weapon-hint">WEAPON</span>
+      <span class="dash-weapon" id="dash-weapon">FIST</span>
+      <span class="dash-cash" id="dash-cash">$250</span>
+    </button>
   </div>
 
   <!-- Bike & Weapon Garage Modal -->
@@ -205,6 +205,7 @@
         <button id="garage-select" class="hud-btn"></button>
         <div class="garage-meta">Lean back under power to lift the front. Hold gas and brake together to spin the rear.</div>
       </div>
+      <section id="garage-luggage" aria-label="Luggage and extra weapons" hidden></section>
       <div id="garage-body" class="garage-body"></div>
     </div>
   </div>
